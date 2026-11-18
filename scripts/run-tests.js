@@ -189,6 +189,7 @@ const UNIT = [
   'tests/ragic_timeline_gate_test.js',
   'tests/page_read_permission_test.js',
   'tests/customer_parent_reveal_scope_test.js',
+  'tests/customer_parent_student_required_test.js',
   'tests/representative_role_rule_test.js',
   'tests/mcp_auth_key_test.js',
   'tests/e2e_test_db_guard_test.js',
