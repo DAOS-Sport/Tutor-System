@@ -28,6 +28,7 @@ const SERVER = path.join(ROOT, 'server');
 const UNIT = [
   'tests/legacy_lookup_match_test.js',
   'tests/legacy_lookup_import_test.js',
+  'tests/legacy_lookup_pool_guard_test.js',
   // 11/03–11/04 在 Replit 新增的純 unit 測試（不連 DB），補進清單。
   'tests/legacy_settled_display_test.js',
   'tests/manual_enroll_records_test.js',
