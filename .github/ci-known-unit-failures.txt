@@ -9,3 +9,6 @@ tests/shared_class_checkin_contract_test.js
 
 # 既有失敗，待查
 tests/timezone_independence_test.js
+# 第 11 條走真 /api/health/pipelines（用當下時間），夾具卻釘在 2026-11-12，過了 7 日證據窗就紅；
+# main 9636f97 把時鐘調回 2026-11-13 會過、2026-11-25 起失敗。
+tests/health_drilldown_test.js
