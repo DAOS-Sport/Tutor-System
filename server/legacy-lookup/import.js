@@ -1,0 +1,54 @@
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { readExport, summarize, packageData } = require('./export');
+const { scopeBranch } = require('./scope');
+
+async function apply(db, snapshot) {
+  await db.query('BEGIN');
+  try {
+    await db.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+    await db.query('UPDATE lookup_packages SET active = false WHERE active');
+    for (const c of snapshot.courses) {
+      await db.query(`INSERT INTO lookup_packages(id, data, scope_branch, active) VALUES ($1, $2::jsonb, $3, true)
+        ON CONFLICT(id) DO UPDATE SET data = EXCLUDED.data, scope_branch = EXCLUDED.scope_branch, active = true`, [c.id, JSON.stringify(packageData(c)), scopeBranch(c)]);
+      await db.query('DELETE FROM lookup_records WHERE package_id = $1', [c.id]);
+      for (let i = 0; i < c.records.length; i++) {
+        await db.query('INSERT INTO lookup_records(package_id, position, data) VALUES ($1, $2, $3::jsonb)', [c.id, i, JSON.stringify(c.records[i])]);
+      }
+      const v = c.sync;
+      await db.query(`INSERT INTO lookup_checks(package_id, checked, checked_at, checked_by, checked_by_label, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $3)
+        ON CONFLICT(package_id) DO UPDATE SET checked = EXCLUDED.checked, checked_at = EXCLUDED.checked_at,
+          checked_by = EXCLUDED.checked_by, checked_by_label = EXCLUDED.checked_by_label, updated_at = EXCLUDED.updated_at
+        WHERE lookup_checks.updated_at IS NULL OR EXCLUDED.updated_at > lookup_checks.updated_at`,
+      [c.id, v.checked, v.checked_at || null, v.checked_by || null, v.checked_by_label || null]);
+    }
+    const totals = summarize(snapshot.courses);
+    await db.query(`INSERT INTO lookup_imports(digest, package_count, record_count) VALUES($1, $2, $3)
+      ON CONFLICT(digest) DO NOTHING`, [snapshot.digest, totals.packages, totals.records]);
+    await db.query('COMMIT');
+    return totals;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  }
+}
+
+async function main() {
+  const [mode, file] = process.argv.slice(2);
+  if (!['plan', 'apply'].includes(mode) || !file) throw new Error('用法：node server/legacy-lookup/import.js plan|apply <完整匯出 JSON 路徑>');
+  const snapshot = readExport(file);
+  if (mode === 'plan') {
+    console.log(JSON.stringify({ mode, source: summarize(snapshot.courses), sha256: snapshot.digest }, null, 2));
+    return;
+  }
+  if (!process.env.LEGACY_LOOKUP_DATABASE_URL) throw new Error('舊系統資料庫尚未設定');
+  const { Client } = require('pg');
+  const db = new Client({ connectionString: process.env.LEGACY_LOOKUP_DATABASE_URL });
+  await db.connect();
+  try { console.log(JSON.stringify({ mode, imported: await apply(db, snapshot), sha256: snapshot.digest }, null, 2)); }
+  finally { await db.end(); }
+}
+if (require.main === module) main().catch((e) => { console.error(`匯入失敗（${e.code || 'INPUT_OR_DATABASE_ERROR'}），請檢查檔案與獨立資料庫設定`); process.exitCode = 1; });
+module.exports = { apply };

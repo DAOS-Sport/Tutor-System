@@ -50,9 +50,9 @@ check('F-A06 自己也在清單裡', () => {
 
 check('側邊選單的每一個項目都有對應資源', () => {
   const nav = read('client/admin/src/components/Sidebar.jsx');
-  const paths = [...nav.matchAll(/to:\s*'(\/[^']*)'/g)].map((m) => m[1]);
-  assert.ok(paths.length >= 30, `只抓到 ${paths.length} 個選單項目，解析可能壞了`);
-  const missing = paths.filter((p) => !RESOURCE_KEYS.includes(p.replace(/^\//, '')));
+  const items = [...nav.matchAll(/\{\s*to:\s*'(\/[^']*)'([^}\n]*)\}/g)].map((m) => ({ path: m[1], permission: m[2].match(/permission:\s*'([^']+)'/)?.[1] }));
+  assert.ok(items.length >= 30, `只抓到 ${items.length} 個選單項目，解析可能壞了`);
+  const missing = items.filter((item) => !RESOURCE_KEYS.includes(item.permission || item.path.replace(/^\//, '')) || (item.permission && item.path.split('/')[1] !== item.permission)).map((item) => item.path);
   assert.deepStrictEqual(missing, [],
     '這些選單項目沒有對應的資源代號，會永遠顯示不出來：' + missing.join('、'));
 });

@@ -46,6 +46,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/manual-enroll', label: '手動建檔',          roles: ALL },
       { to: '/reconcile',   label: '(F-M02) 待對帳清單', roles: ['admin', 'manager', 'staff'] },
+      { to: '/reconcile/legacy-lookup', label: '舊家教系統反查', roles: ['admin', 'manager', 'staff'], permission: 'reconcile', strictRoles: true },
       { to: '/enrollments', label: '(F-R02) 所有報名',   roles: ALL },
       { to: '/group-orders', label: '團購審核',          roles: ['admin', 'manager', 'staff'] },
       { to: '/refund',      label: '(F-R04) 退課處理',   roles: ['admin', 'manager', 'staff'] },
@@ -101,11 +102,12 @@ const NAV_GROUPS = [
 // item.roles 只在「權限還沒載到」時當後備 —— 直接放行會讓非管理員在載入的
 // 那半秒看到整份選單，那比慢半秒糟得多。
 function canSee(item, role, allowed, can) {
+  if (item.strictRoles && !item.roles.includes(role)) return false;
   if (allowed === null) {
     if (!item.roles || item.roles.length === 0) return true;
     return item.roles.includes(role);
   }
-  return can(item.to.replace(/^\//, ''));
+  return can(item.permission || item.to.replace(/^\//, ''));
 }
 
 /**
@@ -154,6 +156,7 @@ export default function Sidebar({ open = false, onClose }) {
                   <li key={item.to}>
                     <NavLink
                       to={item.to}
+                      end={item.to === '/reconcile'}
                       className={({ isActive }) =>
                         `flex items-center justify-between rounded-md px-3 py-2 text-sm transition ${
                           isActive

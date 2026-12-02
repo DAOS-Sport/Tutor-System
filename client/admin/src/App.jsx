@@ -7,6 +7,7 @@ import DashboardPage from './pages/DashboardPage';
 import CoachesRedirect from './pages/CoachesRedirect';
 import MockBanner from './components/MockBanner';
 import { BACKOFFICE_ROLES } from './constants/roles.js';
+import { useAuth } from './context/AuthContext';
 // 路由層級切分（#15 第 3 步）：登入頁與登入後第一屏（儀表板）維持同步載入，
 // 其餘頁面各自成 chunk，第一次進入時才下載。lazyPage 會處理「部署後舊 chunk 不見」
 // 的情況（重試一次、再不行重新整理一次），見 client/shared/lazyPage.jsx。
@@ -18,6 +19,7 @@ const RolePermissionsPage = lazyPage(() => import('./pages/RolePermissionsPage')
 const VenuesPage = lazyPage(() => import('./pages/VenuesPage'));
 const CourseIntrosPage = lazyPage(() => import('./pages/CourseIntrosPage'));
 const ReconcilePage = lazyPage(() => import('./pages/ReconcilePage'));
+const LegacyLookupPage = lazyPage(() => import('./pages/LegacyLookupPage'));
 const EnrollmentsPage = lazyPage(() => import('./pages/EnrollmentsPage'));
 const ManualEnrollPage = lazyPage(() => import('./pages/ManualEnrollPage'));
 const RefundPage = lazyPage(() => import('./pages/RefundPage'));
@@ -58,6 +60,11 @@ const CustomerStudentsPage = lazyPage(() => import('./pages/CustomerStudentsPage
 // 這個常數，正好是救生員的主要工作畫面。
 const ALL = BACKOFFICE_ROLES;
 
+function LegacyRole({ children }) {
+  const { role } = useAuth();
+  return ['admin', 'manager', 'staff'].includes(role) ? children : <div>沒有權限存取此頁面</div>;
+}
+
 export default function App() {
   return (
     <>
@@ -93,6 +100,7 @@ export default function App() {
         {/* 報名與對帳 */}
         <Route path="/manual-enroll" element={<RequireAuth roles={ALL}><ManualEnrollPage /></RequireAuth>} />
         <Route path="/reconcile"   element={<RequireAuth roles={['admin', 'manager', 'staff']}><ReconcilePage /></RequireAuth>} />
+        <Route path="/reconcile/legacy-lookup" element={<RequireAuth roles={['admin', 'manager', 'staff']}><LegacyRole><LegacyLookupPage /></LegacyRole></RequireAuth>} />
         <Route path="/enrollments" element={<RequireAuth roles={ALL}><EnrollmentsPage /></RequireAuth>} />
         <Route path="/refund"      element={<RequireAuth roles={['admin', 'manager', 'staff']}><RefundPage /></RequireAuth>} />
         <Route path="/transfers"   element={<RequireAuth roles={['admin', 'manager']}><TransfersReviewPage /></RequireAuth>} />

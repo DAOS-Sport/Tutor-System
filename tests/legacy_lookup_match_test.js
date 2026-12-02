@@ -1,0 +1,92 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { matchPackages, phoneLast4 } = require('../server/services/legacyLookupMatch');
+
+test('舊單號優先、撤銷不計，發票與電話以整組判斷', () => {
+  const packages = [
+    { seq: '1', invoices: ['ZZ00000001'], phone_last4: '0001', checked: false },
+    { seq: '2', invoices: ['ZZ00000002'], phone_last4: '0002', checked: true },
+    { seq: '3', invoices: ['ZZ00000002'], phone_last4: '0002', checked: false },
+    { seq: '4', invoices: ['ZZ00000003'], phone_last4: '0003', checked: true },
+    { seq: '5', invoices: ['ZZ00000004'], phone_last4: '0004', checked: false },
+  ];
+  const orders = [
+    { enrollment_id: 'A', legacy_seqs: ['1'], status: 'active', invoice_number: 'ZZ00000002', parent_phone_last4: '0002' },
+    { enrollment_id: 'B', status: 'active', invoice_number: 'ZZ00000002', parent_phone_last4: '0002' },
+    { enrollment_id: 'C', status: 'active', invoice_number: 'ZZ00000002', parent_phone_last4: '0002' },
+    { enrollment_id: 'D', status: 'cancelled', invoice_number: 'ZZ00000003', parent_phone_last4: '0003' },
+    { enrollment_id: 'E', status: 'refunded', legacy_seqs: ['5'] },
+  ];
+  const found = matchPackages(packages, orders);
+  assert.deepEqual(found.map((r) => r.result), ['MATCHED', 'MATCHED', 'UNCHECKED_FOUND', 'CHECKED_MISSING', 'NONE']);
+  assert.deepEqual(found[1].candidates, ['B', 'C']);
+  assert.equal(phoneLast4('０９００－０００－００１'), '0001');
+});
+
+test('發票同組部分匹配和超額需人工處理', () => {
+  const packages = ['1', '2'].map((seq) => ({ seq, invoices: ['ZZ00000001'], phone_last4: '0001', checked: false }));
+  const one = [{ enrollment_id: 'A', status: 'active', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' }];
+  assert.deepEqual(matchPackages(packages, one).map((x) => x.result), ['PARTIAL', 'PARTIAL']);
+  assert.deepEqual(matchPackages(packages, [...one, { ...one[0], enrollment_id: 'B' }, { ...one[0], enrollment_id: 'C' }]).map((x) => x.result), ['AMBIGUOUS', 'AMBIGUOUS']);
+});
+
+test('測試帳號電話不參加比對，保留待確認發票候選', () => {
+  const { packageFromSheetRow } = require('../server/services/legacyLookupMatch');
+  const row = { '舊系統單據序號': '9', '電話': '0900000001', '新系統有此電話家長': '測試帳號', '發票對應': '待確認：ZZ00000001、ZZ00000002' };
+  assert.deepEqual(packageFromSheetRow(row), { seq: '9', phone_last4: null, invoices: ['ZZ00000001', 'ZZ00000002'], checked: false });
+});
+
+test('搜尋舊單號時展開同學員編號的全部課程，完全符合排最前', () => {
+  const { searchPackages } = require('../server/legacy-lookup/search');
+  const packages = [
+    { oldId: 'A', studentId: 'test-student', student: '測試甲', raw: {}, remaining: 2 },
+    { oldId: 'B', studentId: 'test-student', student: '測試甲', raw: {}, remaining: 1 },
+    { oldId: 'C', studentId: 'other-student', student: '測試乙', raw: {}, remaining: 0 },
+  ];
+  assert.deepEqual(searchPackages(packages, { q: 'B' }).map((p) => p.oldId), ['B', 'A']);
+});
+
+test('搜尋支援學員編號、交易與發票的正規化，完全符合優先', () => {
+  const { searchPackages } = require('../server/legacy-lookup/search');
+  const rows = [
+    { oldId: '2', studentId: ' TEST 01 ', raw: { '交易編號': 'T-123', '發票號碼': 'ZZ00000002' }, date: '2026-01-02' },
+    { oldId: '1', studentId: 'TEST01', raw: { '交易編號': 'T-456', '發票號碼': 'ZZ00000001' }, date: '2026-01-01' },
+  ];
+  assert.deepEqual(searchPackages(rows, { q: 'ｔｅｓｔ０１' }).map((p) => p.oldId), ['2', '1']);
+  assert.deepEqual(searchPackages(rows, { q: 'zz 00000001' }).map((p) => p.oldId), ['1', '2']);
+  assert.equal(searchPackages(rows, { q: 'T-456' })[0].exactMatch, false);
+});
+
+test('只在館別空白時依舊館別歸屬，原館別優先且未知不猜', () => {
+  const { scopeBranch } = require('../server/legacy-lookup/scope');
+  for (const name of ['三重館', '商工課程']) assert.equal(scopeBranch({ branch: '', oldBranch: name }), '三重商工');
+  for (const name of ['新北館', '新北課程']) assert.equal(scopeBranch({ branch: '', oldBranch: name }), '新北高中');
+  for (const name of ['三民館', '三民課程']) assert.equal(scopeBranch({ branch: '', oldBranch: name }), '三民高中');
+  assert.equal(scopeBranch({ branch: '三民高中', oldBranch: '三重館' }), '三民高中');
+  assert.equal(scopeBranch({ branch: '', oldBranch: '' }), null);
+});
+
+test('發票正規化後分組，缺少有效發票的課程包各自成組', () => {
+  const { groupInvoices } = require('../server/legacy-lookup/search');
+  const rows = [
+    { id: '1', raw: { '發票號碼': 'ZZ 00000001' } },
+    { id: '2', raw: { '發票號碼': 'zz-00000001' } },
+    { id: '3', raw: { '發票號碼': '' } },
+    { id: '4', raw: { '發票號碼': '' } },
+  ];
+  assert.deepEqual(groupInvoices(rows).map((g) => g.items.map((r) => r.id)), [['1','2'],['3'],['4']]);
+});
+
+test('跨館訂單只保留比對結果，不向櫃台洩漏無權訂單編號', () => {
+  const { filterOrderVisibility } = require('../server/legacy-lookup/scope');
+  const row = { newOrderId: 'other', raw: { '新系統訂單編號': 'other', '學員姓名': '測試學員' }, match: { result: 'MATCHED', enrollment_id: 'other', candidates: ['mine', 'other'] } };
+  const filtered = filterOrderVisibility(row, new Set(['mine']), new Set(['mine']));
+  assert.equal(filtered.match.result, 'MATCHED');
+  assert.equal(filtered.match.enrollment_id, null);
+  assert.deepEqual(filtered.match.candidates, ['mine']);
+  assert.equal(filtered.match.hiddenOrderCount, 1);
+  assert.equal(filtered.newOrderId, null);
+  assert.equal(filtered.raw['新系統訂單編號'], null);
+  assert.equal(row.raw['新系統訂單編號'], 'other');
+});
