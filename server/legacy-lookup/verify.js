@@ -20,7 +20,8 @@ async function main() {
   const source = Array.isArray(root) ? root : root.courses;
   if (!Array.isArray(source)) throw new Error('匯出缺少 courses');
   const { Client } = require('pg');
-  const db = new Client({ connectionString: process.env.LEGACY_LOOKUP_DATABASE_URL });
+  const { verifiedConnectionString } = require('../models/db');
+  const db = new Client({ connectionString: verifiedConnectionString(process.env.LEGACY_LOOKUP_DATABASE_URL) });
   await db.connect();
   try {
     const packages = (await db.query('SELECT id, data, scope_branch FROM lookup_packages WHERE active')).rows;

@@ -80,4 +80,4 @@ pool.connect = function guardedConnect(...args) {
   return _connect(...args).then(guardCheckedOutClient);
 };
 
-module.exports = { pool, guardCheckedOutClient };
+module.exports = { pool, guardCheckedOutClient, verifiedConnectionString };

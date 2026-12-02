@@ -9,6 +9,7 @@ const button = 'w-full md:w-auto rounded border px-3 py-2 text-sm hover:bg-gray-
 const input = 'w-full md:w-auto rounded border px-2 py-2';
 function errorMessage(e) { return e?.response?.data?.error || '操作失敗，請稍後再試'; }
 function initialForm(p) { return Object.fromEntries(Object.keys(fields).map((key) => [key, p[key] ?? (key === 'remaining' ? 0 : '')])); }
+function maskPhone(value) { const phone = String(value || ''); return phone.length > 7 ? `${phone.slice(0, 4)}・・・${phone.slice(-3)}` : phone ? '・・・' : ''; }
 function light(value) { return value === '綠' || value === 'green' ? '🟢' : value === '黃' || value === 'yellow' ? '🟡' : value === '紅' || value === 'red' ? '🔴' : '⚪'; }
 
 export default function LegacyLookupPage() {
@@ -78,7 +79,7 @@ export default function LegacyLookupPage() {
     <div className="space-y-2">{items.map((p) => <article key={p.id} className="rounded bg-white p-4 shadow-sm">
       {p.invoiceGroupStart && p.invoiceGroupSize > 1 && <div className="mb-2 font-bold">同發票 {p.invoiceGroupSize} 包</div>}
       <div className="flex flex-wrap items-center gap-3"><span>{light(p.light)} {p.reason || p.holdReason || p.status}</span><strong className="text-xl">{p.oldId}</strong>{p.exactMatch && <span>完全符合</span>}<button className={button} onClick={() => navigator.clipboard.writeText(String(p.oldId || ''))}>複製舊單號</button>{Object.keys(p.overrides || {}).length > 0 && <span>櫃台已修改</span>}</div>
-      <div><span className={p.searchMatch ? 'bg-yellow-100' : undefined}>{p.student}</span>｜{p.phone}｜{p.course}</div><div>總 {p.total}／已用 {p.used}／剩餘 {p.remaining}｜{labels[p.match?.result] || p.match?.result}</div>
+      <div><span className={p.searchMatch ? 'bg-yellow-100' : undefined}>{p.student}</span>｜{maskPhone(p.phone)}｜{p.course}</div><div>總 {p.total}／已用 {p.used}／剩餘 {p.remaining}｜{labels[p.match?.result] || p.match?.result}</div>
       <div>發票號碼：{p.raw?.['發票號碼'] || '—'} {p.raw?.['發票號碼'] && <button className={button} onClick={() => navigator.clipboard.writeText(String(p.raw['發票號碼']))}>複製發票號碼</button>}</div>
       {p.transferStatus && <div>櫃台轉入狀態：{p.transferStatus}</div>}
       <button className={button} onClick={() => open(p.id)}>查看明細與編輯</button>
@@ -93,7 +94,7 @@ export default function LegacyLookupPage() {
       {details.branchFromOld && <div>館別依舊館別歸屬：{details.branch}</div>}
       <label className="flex gap-2 items-center"><input type="checkbox" checked={details.sync.checked} disabled={busy} onChange={(e) => check(e.target.checked)} />櫃台已核對　{details.sync.checked_by_label || ''} {details.sync.checked_at ? new Date(details.sync.checked_at).toLocaleString('zh-TW') : ''}</label>
       <details><summary className="font-bold">核對發票</summary><div>發票號碼：{details.raw?.['發票號碼'] || '—'}｜對應：{details.raw?.['發票對應'] || '—'}｜檢核：{details.raw?.['發票號碼檢核'] || '—'}</div>{details.invoicePeers.length > 0 && <div>相同發票 {details.invoicePeers.length} 包：{details.invoicePeers.map((p) => `${p.oldId} ${p.student} ${p.phone || '無電話'} ${p.course}`).join('；')}</div>}</details>
-      <h3 className="font-bold">課程包欄位</h3><dl className="grid gap-1 sm:grid-cols-2">{Object.entries(details).filter(([key]) => Object.hasOwn(detailNames, key)).map(([key,value]) => <div key={key}><dt className="inline font-medium">{detailNames[key]}：</dt><dd className="inline">{typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '')}</dd></div>)}</dl>
+      <h3 className="font-bold">課程包欄位</h3><dl className="grid gap-1 sm:grid-cols-2">{Object.entries(details).filter(([key]) => Object.hasOwn(detailNames, key)).map(([key,value]) => <div key={key}><dt className="inline font-medium">{detailNames[key]}：</dt><dd className="inline">{typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '')}</dd>{key === 'phone' && value && <button className={button} onClick={() => navigator.clipboard.writeText(String(value))}>複製電話</button>}</div>)}</dl>
       <h3 className="font-bold">原始課程包資料</h3><dl className="grid gap-1 sm:grid-cols-2">{Object.entries(details.raw || {}).map(([key,value]) => <div key={key}><dt className="inline font-medium">{key}：</dt><dd className="inline">{String(value ?? '')}</dd></div>)}</dl>
       <h3 className="font-bold">逐堂使用紀錄</h3>{details.records.filter((r) => r.status === '已用' || !r.status).sort((a,b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0)).map((r,i) => <div key={i} className="border-b py-1">第 {r.lesson} 堂｜{r.date || r.rawDate}｜{r.coach} {r.substitute && '（代課）'}</div>)}
       {Number(details.expired) > 0 && <div>過期未用：{details.expired} 堂</div>}<div>尚有 {details.remaining} 堂未上</div>

@@ -5,6 +5,12 @@ const { readExport, summarize, packageData } = require('./export');
 const { scopeBranch } = require('./scope');
 
 async function apply(db, snapshot) {
+  const target = await db.query("SELECT to_regclass('public.coaches') IS NOT NULL AS is_main");
+  if (target.rows[0].is_main) {
+    const error = new Error('目標看起來是主庫，請使用獨立資料庫');
+    error.code = 'MAIN_DATABASE_TARGET';
+    throw error;
+  }
   await db.query('BEGIN');
   try {
     await db.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
@@ -40,15 +46,18 @@ async function main() {
   if (!['plan', 'apply'].includes(mode) || !file) throw new Error('用法：node server/legacy-lookup/import.js plan|apply <完整匯出 JSON 路徑>');
   const snapshot = readExport(file);
   if (mode === 'plan') {
-    console.log(JSON.stringify({ mode, source: summarize(snapshot.courses), sha256: snapshot.digest }, null, 2));
+    const url = process.env.LEGACY_LOOKUP_DATABASE_URL ? new URL(process.env.LEGACY_LOOKUP_DATABASE_URL) : null;
+    const target = url ? { host: url.host, database: decodeURIComponent(url.pathname.slice(1)) } : null;
+    console.log(JSON.stringify({ mode, target, source: summarize(snapshot.courses), sha256: snapshot.digest }, null, 2));
     return;
   }
   if (!process.env.LEGACY_LOOKUP_DATABASE_URL) throw new Error('舊系統資料庫尚未設定');
   const { Client } = require('pg');
-  const db = new Client({ connectionString: process.env.LEGACY_LOOKUP_DATABASE_URL });
+  const { verifiedConnectionString } = require('../models/db');
+  const db = new Client({ connectionString: verifiedConnectionString(process.env.LEGACY_LOOKUP_DATABASE_URL) });
   await db.connect();
   try { console.log(JSON.stringify({ mode, imported: await apply(db, snapshot), sha256: snapshot.digest }, null, 2)); }
   finally { await db.end(); }
 }
-if (require.main === module) main().catch((e) => { console.error(`匯入失敗（${e.code || 'INPUT_OR_DATABASE_ERROR'}），請檢查檔案與獨立資料庫設定`); process.exitCode = 1; });
+if (require.main === module) main().catch((e) => { console.error(e.code === 'MAIN_DATABASE_TARGET' ? e.message : `匯入失敗（${e.code || 'INPUT_OR_DATABASE_ERROR'}），請檢查檔案與獨立資料庫設定`); process.exitCode = 1; });
 module.exports = { apply };
