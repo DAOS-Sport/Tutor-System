@@ -256,7 +256,7 @@ test('真 API：evidence 讀取失敗仍 200／no-store、燈號與 reason 不�
   const express = require('../server/node_modules/express');
   const db = fakeDb((text) => {
     if (/FROM line_push_log\b/.test(text)) throw new Error('虛構錯誤');
-    return [row()];
+    return [row({ at: new Date(Date.now() - 1000) })];
   });
   const service = signalsService(db);
   const signalsPath = require.resolve('../server/services/healthSignals');
