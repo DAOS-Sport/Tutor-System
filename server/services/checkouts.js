@@ -1,6 +1,7 @@
 const { randomUUID } = require('crypto');
 const { normalizeRequestId } = require('./idempotency');
 const { groupCheckoutFamilies } = require('./checkoutFamilies');
+const promotions = require('./promotions');
 
 const CHECKOUT_STATUS = {
   PENDING_PAYMENT: 'pending_payment',
@@ -456,11 +457,54 @@ async function readCheckout(clientOrPool, checkoutId) {
   return shapeCheckout(r.rows[0]);
 }
 
+// The caller has checked eligibility and locked the checkout and all its child rows.
+async function cancelLockedCheckout(client, { checkout, children, by, byUserId, reason, action = 'checkout_cancelled' }) {
+  for (const row of children) {
+    await promotions.revertUsage({ adminEnrollmentId: row.id }, client);
+    await client.query(
+      `INSERT INTO admin_enrollment_audit_logs (enrollment_id, action, by_user, reason)
+       VALUES ($1, $2, $3, $4)`,
+      [row.id, `取消 checkout（原始狀態：${row.status}）`, by, reason]
+    );
+  }
+  await client.query(
+    `UPDATE admin_enrollments SET status = 'cancelled', updated_at = NOW() WHERE checkout_id = $1`,
+    [checkout.checkout_id]
+  );
+  await client.query(
+    `UPDATE checkout_sessions
+        SET payment_status = 'cancelled',
+            current_route_state = 'cancelled',
+            audit_log = COALESCE(audit_log, '[]'::jsonb) ||
+              jsonb_build_array(jsonb_build_object(
+                'at', NOW(),
+                'action', $7::text,
+                'by', $2::text,
+                'by_user_id', $3::text,
+                'reason', $4::text,
+                'from_payment_status', $5::text,
+                'from_route_state', $6::text
+              )),
+            updated_at = NOW()
+      WHERE checkout_id = $1`,
+    [
+      checkout.checkout_id,
+      by,
+      byUserId,
+      reason,
+      checkout.payment_status,
+      checkout.current_route_state || checkout.payment_status,
+      action,
+    ]
+  );
+}
+
 module.exports = {
   CHECKOUT_STATUS,
   normalizeRequestId,
   routeInstruction,
   createCheckoutSession,
+  cancelLockedCheckout,
   attachBatchToCheckout,
   refreshCheckoutTotal,
   readCheckout,

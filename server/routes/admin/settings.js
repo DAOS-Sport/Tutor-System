@@ -27,6 +27,9 @@ const ALLOWED_KEYS = [
   'push_event_checkin_confirmed_coach',
   // 家庭帳號的異動通知（services/familyNotify.js）
   'push_event_family_changed',
+  'push_event_checkout_auto_cancel',
+  // 未繳費自動取消的生效時間（epoch 毫秒，services/checkoutAutoCancel.js 第一次啟動時寫入）
+  'checkout_auto_cancel_from_ms',
 ];
 
 async function readAll() {
