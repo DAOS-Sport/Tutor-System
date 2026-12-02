@@ -254,9 +254,10 @@ test('某來源拋錯時整條對應管線省略 evidence，其餘管線仍保�
 
 test('真 API：evidence 讀取失敗仍 200／no-store、燈號與 reason 不變、其他證據保留及 Host 不影響 links', async (t) => {
   const express = require('../server/node_modules/express');
+  const recentEvidenceAt = new Date(Date.now() - 60_000).toISOString();
   const db = fakeDb((text) => {
     if (/FROM line_push_log\b/.test(text)) throw new Error('虛構錯誤');
-    return [row()];
+    return [row({ at: recentEvidenceAt })];
   });
   const service = signalsService(db);
   const signalsPath = require.resolve('../server/services/healthSignals');
