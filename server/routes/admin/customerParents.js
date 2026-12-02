@@ -310,7 +310,8 @@ function studentInputError(s, before, bd, idNum) {
   if (hasText(s.birth_date) && !bd) {
     return { code: 'STUDENT_BIRTH_DATE_INVALID', error: `${who}的生日格式不正確（例：2019-04-04 或 108/04/04）` };
   }
-  if (idNum && !STUDENT_ID_NUMBER_RE.test(idNum)) {
+  const previousId = String(before?.id_number ?? '').trim().toUpperCase();
+  if (idNum && idNum !== previousId && !STUDENT_ID_NUMBER_RE.test(idNum)) {
     return { code: 'STUDENT_ID_NUMBER_INVALID', error: `${who}的身分證字號格式不正確（1 個英文字母＋9 位數字）` };
   }
   const lacks = [];

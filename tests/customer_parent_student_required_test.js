@@ -90,6 +90,7 @@ function patch(server, body) {
 }
 
 const s1Same = { id: 's1', name: '合成甲', gender: '生理男', birth_date: '2019-04-04', id_number: 'A123456780', blood_type: 'O', is_active: true };
+const legacyId = 'ZA00000006';
 const wrote = (kw) => log.some((q) => q.sql.includes(kw));
 
 const cases = [
@@ -156,6 +157,22 @@ const cases = [
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(students.s1.id_number, 'A123456780');
     assert.equal(students.s1.name, '合成甲改');
+  }],
+  ['既有舊格式證號原樣存回 → 200，保留原值', async (srv) => {
+    students.s1.id_number = legacyId;
+    const r = await patch(srv, { students: [{ ...s1Same, id_number: legacyId, name: '合成甲改' }] });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(students.s1.id_number, legacyId);
+    assert.equal(students.s1.name, '合成甲改');
+  }],
+  ['既有舊格式證號改成另一個錯格式 → 400，保留原值', async (srv) => {
+    students.s1.id_number = legacyId;
+    const r = await patch(srv, { students: [{ ...s1Same, id_number: 'INVALID-ID' }] });
+    assert.equal(r.status, 400);
+    assert.equal(r.json.code, 'STUDENT_ID_NUMBER_INVALID');
+    assert.equal(students.s1.id_number, legacyId);
+    assert.equal(wrote('UPDATE students SET'), false);
+    assert.ok(wrote('ROLLBACK'));
   }],
   ['舊的缺欄學員照原樣存 → 200，不擋家長存檔', async (srv) => {
     const r = await patch(srv, { students: [s1Same, { id: 's2', name: '合成乙', gender: '', birth_date: '', id_number: '', is_active: true }] });
