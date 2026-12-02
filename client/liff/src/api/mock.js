@@ -19,15 +19,15 @@ const VENUES = [
 // 教練：phone 是教練端登入欄位（與 admin bootstrap DEFAULT_STAFF 對齊）
 const COACHES = [
   { id: 'C001', name: '王志強', phone: '0900660770', venues: ['B', 'C'], is_senior: true,  multiplier: 1.3,
-    bio: '前國家代表隊選手，10 年青少年訓練經驗。專長：基本動作矯正與比賽節奏培養。', tags: ['含學習歷程服務', '比賽輔導'], avatar: null },
+    bio: '前國家代表隊選手，10 年青少年訓練經驗。專長：基本動作矯正與比賽節奏培養。', tags: ['含學習歷程服務', '比賽輔導'], teaching_items: ['游泳', '籃球'], avatar: null },
   { id: 'C002', name: '林佳穎', phone: '0900662684', venues: ['B'], is_senior: true,  multiplier: 1.5,
-    bio: '英國 LTA Level 3 認證教練，擅長 6-12 歲基礎培訓。', tags: ['含學習歷程服務', '兒童專家'], avatar: null },
+    bio: '英國 LTA Level 3 認證教練，擅長 6-12 歲基礎培訓。', tags: ['含學習歷程服務', '兒童專家'], teaching_items: ['網球'], avatar: null },
   { id: 'C003', name: '張嘉豪', phone: '0900484236', venues: ['B', 'C', 'X'], is_senior: false, multiplier: 1.0,
-    bio: '熱情活潑、耐心十足，新進教練。', tags: [], avatar: null },
+    bio: '熱情活潑、耐心十足，新進教練。', tags: [], teaching_items: ['羽球', '桌球', '伸展瑜伽'], avatar: null },
   { id: 'C004', name: '黃詩涵', phone: '0900988813', venues: ['C', 'X'], is_senior: false, multiplier: 1.1,
-    bio: '具備 5 年場館團體班經驗，授課風格輕鬆。', tags: [], avatar: null },
+    bio: '具備 5 年場館團體班經驗，授課風格輕鬆。', tags: [], teaching_items: [], avatar: null },
   { id: 'S001', name: '小林櫃檯', phone: '0900999607', venues: ['B'], is_senior: false, multiplier: 1.0,
-    bio: '兼任行政櫃檯與基礎課程教練，熟悉現場接待與初階訓練流程。', tags: ['兼任櫃檯'], avatar: null },
+    bio: '兼任行政櫃檯與基礎課程教練，熟悉現場接待與初階訓練流程。', tags: ['兼任櫃檯'], teaching_items: ['伸展瑜伽'], avatar: null },
 ];
 
 const BASE_PRICES = { 1: 9000, 2: 6000, 3: 4500, 4: 3000, 5: 3000, 6: 3000 };

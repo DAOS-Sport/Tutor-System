@@ -104,6 +104,7 @@ const PUBLIC_COACH_FIELDS = [
   'id',
   'name',
   'specialties',
+  'teaching_items',      // Ragic H01 教學項目，家長端小卡名字下面的標籤
   'is_senior',
   'pricing_multiplier',
   'multiplier',          // pricing_multiplier 的別名，前端兩種都在讀
