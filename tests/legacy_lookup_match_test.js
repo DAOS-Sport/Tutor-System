@@ -90,3 +90,18 @@ test('跨館訂單只保留比對結果，不向櫃台洩漏無權訂單編號',
   assert.equal(filtered.raw['新系統訂單編號'], null);
   assert.equal(row.raw['新系統訂單編號'], 'other');
 });
+
+test('同一筆訂單被多個候選發票課程包競爭時必須人工確認', () => {
+  const packages = [
+    { seq: '1', invoices: ['ZZ00000001', 'ZZ00000002'], phone_last4: '0001', checked: true },
+    { seq: '2', invoices: ['ZZ00000001', 'ZZ00000003'], phone_last4: '0001', checked: false },
+  ];
+  const orders = [{ enrollment_id: 'test-order', status: 'active', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' }];
+  assert.deepEqual(matchPackages(packages, orders).map((r) => r.result), ['AMBIGUOUS', 'AMBIGUOUS']);
+});
+
+test('發票全形、空白與分隔符正規化後才能與新系統訂單比對', () => {
+  const packages = [{ seq: '1', invoices: ['ＺＺ ００００－０００１'], phone_last4: '0001', checked: false }];
+  const orders = [{ enrollment_id: 'test-order', status: 'active', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' }];
+  assert.equal(matchPackages(packages, orders)[0].result, 'UNCHECKED_FOUND');
+});

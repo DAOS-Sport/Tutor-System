@@ -1,6 +1,8 @@
 'use strict';
 function normalizeInvoice(value) {
-  return String(value ?? '').trim().toUpperCase() || null;
+  const original = String(value ?? '').normalize('NFKC').trim().toUpperCase();
+  const canonical = original.replace(/[^A-Z0-9]/g, '');
+  return /^[A-Z]{2}[0-9]{8}$/.test(canonical) ? canonical : original || null;
 }
 function phoneLast4(value) {
   const digits = String(value ?? '').normalize('NFKC').replace(/\D/g, '');
@@ -18,10 +20,19 @@ function matchPackages(packages, orders) {
 
   // 單一發票的包依「發票＋末 4 碼」分組；訂單也照同一把鍵分組。
   const groups = new Map(); // key → [seq]
+  const candidateGroups = new Map(); // key → 可能使用同一張候選發票的課程包
   for (const p of packages) {
-    if (bySeq.has(String(p.seq)) || !p.phone_last4 || (p.invoices || []).length !== 1) continue;
-    const k = key(p.invoices[0], p.phone_last4);
-    groups.set(k, [...(groups.get(k) || []), String(p.seq)]);
+    if (bySeq.has(String(p.seq)) || !p.phone_last4) continue;
+    if ((p.invoices || []).length === 1) {
+      const k = key(p.invoices[0], p.phone_last4);
+      groups.set(k, [...(groups.get(k) || []), String(p.seq)]);
+    } else if ((p.invoices || []).length > 1) {
+      for (const invoice of p.invoices) {
+        const k = key(invoice, p.phone_last4);
+        if (!candidateGroups.has(k)) candidateGroups.set(k, new Set());
+        candidateGroups.get(k).add(String(p.seq));
+      }
+    }
   }
   const ordersByKey = new Map();
   for (const o of manualOrders) {
@@ -59,7 +70,10 @@ function matchPackages(packages, orders) {
     // 待確認候選：任一候選發票＋末 4 碼對到的訂單。
     const found = p.invoices.flatMap((inv) => ordersByKey.get(key(inv, p.phone_last4)) || []);
     if (!found.length) return miss;
-    const claimed = found.some((o) => groups.has(key(o.invoice_number, o.parent_phone_last4)));
+    const claimed = found.some((o) => {
+      const k = key(o.invoice_number, o.parent_phone_last4);
+      return groups.has(k) || (candidateGroups.get(k)?.size || 0) > 1;
+    });
     if (found.length > 1 || claimed) return { seq, result: 'AMBIGUOUS', method: null, enrollment_id: null, candidates: ids(found) };
     return ok({ method: '人工建檔（夜間對照）', enrollment_id: found[0].enrollment_id, candidates: [] });
   });

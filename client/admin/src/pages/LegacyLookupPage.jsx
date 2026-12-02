@@ -49,7 +49,7 @@ export default function LegacyLookupPage() {
   }
   async function check(value) {
     setBusy(true);
-    try { await http.put(`/legacy-lookup/${encodeURIComponent(details.id)}/check`, { checked: value }); await open(details.id); await refresh(); }
+    try { await http.put(`/legacy-lookup/${encodeURIComponent(details.id)}/check`, { checked: value }); await refresh(); }
     catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
   function filter(setter, value) { setter(value); setPage(1); }
