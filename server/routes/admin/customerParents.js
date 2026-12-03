@@ -19,13 +19,14 @@
  */
 const express = require('express');
 const { formatPlainDate } = require('../../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
 const { canUserAccess } = require('../../services/rolePermissions');
-const { parseRocOrIso, maskId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
+const { parseRocOrIso, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
 const ragicWriteback = require('../../services/ragicWriteback');
 const ragicWriter = require('../../services/ragicWriter');
 const ragic = require('../../services/ragic');
@@ -298,32 +299,27 @@ router.post('/:id/unbind-line', requireAdminAuth, requireResource('customer-pare
 
 // 學員必填：新增時生日、性別、身分證字號都要有（Ragic 新增學員也要求這三欄，
 // 缺了每晚備份會被拒收）；編輯時不准把已填的值清空。既有缺欄的舊學員照原樣存，不強迫補。
-// 身分證格式同 services/ragic.js validateNewSourceStudent（含新式居留證，第二碼不限 1/2）。
-const STUDENT_ID_NUMBER_RE = /^[A-Z]\d{9}$/;
 const hasText = (v) => String(v ?? '').trim() !== '';
 // undefined＝沒送或送遮罩值（保留原值）；其餘去空白轉大寫，'' 代表清空。
-const readIdNumber = (s) => ((s.id_number === undefined || looksMasked(s.id_number))
-  ? undefined : String(s.id_number ?? '').trim().toUpperCase());
 
 function studentInputError(s, before, bd, idNum) {
   const who = `學員「${String(s.name || '').trim() || '未命名'}」`;
   if (hasText(s.birth_date) && !bd) {
     return { code: 'STUDENT_BIRTH_DATE_INVALID', error: `${who}的生日格式不正確（例：2019-04-04 或 108/04/04）` };
   }
-  const previousId = String(before?.id_number ?? '').trim().toUpperCase();
-  if (idNum && idNum !== previousId && !STUDENT_ID_NUMBER_RE.test(idNum)) {
-    return { code: 'STUDENT_ID_NUMBER_INVALID', error: `${who}的身分證字號格式不正確（1 個英文字母＋9 位數字）` };
+  if (idNum && !isValidStudentIdNumber(idNum)) {
+    return { code: 'STUDENT_ID_NUMBER_INVALID', error: `${who}的${STUDENT_ID_FORMAT_ERROR}` };
   }
   const lacks = [];
   if (before) {
     if (before.birth_date && !bd) lacks.push('生日');
     if (hasText(before.gender) && !hasText(s.gender)) lacks.push('性別');
-    if (hasText(before.id_number) && idNum === '') lacks.push('身分證字號');
+    if (hasText(before.id_number) && idNum === '') lacks.push(STUDENT_ID_LABEL);
     return lacks.length ? { code: 'STUDENT_FIELDS_REQUIRED', error: `${who}已填的${lacks.join('、')}不可清空` } : null;
   }
   if (!bd) lacks.push('生日');
   if (!hasText(s.gender)) lacks.push('性別');
-  if (!idNum) lacks.push('身分證字號');
+  if (!idNum) lacks.push(STUDENT_ID_LABEL);
   return lacks.length ? { code: 'STUDENT_FIELDS_REQUIRED', error: `新增${who}：請補齊${lacks.join('、')}` } : null;
 }
 
@@ -391,8 +387,6 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
       for (const s of b.students) {
         if (!s) continue;
         const bd = parseRocOrIso(s.birth_date);
-        // 遮罩字串不得寫回真值（reveal 關閉時前端送回的是遮罩值）
-        const idNum = readIdNumber(s);
         const blood = looksMasked(s.blood_type) ? undefined : s.blood_type;
         if (s.id) {
           const hit = await client.query(
@@ -402,12 +396,14 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
           );
           if (hit.rowCount) {
             const before = hit.rows[0];
+            const idNum = readEditedStudentId(s.id_number, before.id_number);
             const bad = studentInputError(s, before, bd, idNum);
             if (bad) {
               await client.query('ROLLBACK');
               return res.status(400).json(bad);
             }
-            // id_number/blood_type：被遮罩（touch=false）→ 保留原值；未遮罩→以新值寫入（空字串→NULL 清空）。
+            // 同一證號的有效等價寫法仍保留原字串。
+            const updateId = idNum !== undefined && idNum !== normalizeStudentIdNumber(before.id_number);
             const upd = await client.query(
               `UPDATE students SET name=$2, gender=NULLIF($3,''), birth_date=$4::date,
                      id_number  = CASE WHEN $5::boolean THEN NULLIF($6,'')  ELSE id_number  END,
@@ -415,7 +411,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
                      student_code=NULLIF($9,''), is_active=$10, last_synced_at=NULL, updated_at=NOW() WHERE id=$1
                RETURNING name, gender, birth_date, id_number, blood_type, student_code, is_active`,
               [s.id, s.name || '', s.gender || '', bd,
-               idNum !== undefined, idNum || '', blood !== undefined, blood || '',
+               updateId, idNum || '', blood !== undefined, blood || '',
                s.student_code || '', s.is_active !== false]
             );
             touchedStudentIds.push(s.id);
@@ -425,6 +421,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
           }
         }
         if (!String(s.name || '').trim()) continue; // 新列需有姓名才建
+        const idNum = readEditedStudentId(s.id_number);
         const bad = studentInputError(s, null, bd, idNum);
         if (bad) {
           await client.query('ROLLBACK');

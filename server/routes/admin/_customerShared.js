@@ -1,6 +1,7 @@
 /**
  * 客戶資料管理 (Z01/Z02) 後端共用工具。
  */
+const { normalizeStudentIdNumber } = require('../../../client/shared/studentIdNumber.cjs');
 
 /**
  * 把生日字串轉成可寫入 Postgres DATE 的 ISO 'YYYY-MM-DD'，無法解析回 null。
@@ -39,8 +40,16 @@ function courseTypeLabel(courseType) {
 // 預設遮罩；唯有帶 reveal=1（並寫稽核）才回原值。避免每個前台瀏覽器無條件收到完整身分證。
 function maskId(id) {
   if (!id) return '';
-  if (String(id).length < 5) return '****';
-  return `${String(id).slice(0, 3)}****${String(id).slice(-2)}`;
+  const value = String(id);
+  // 顯示頭三碼、尾兩碼時，至少要留下四碼不可見。
+  if (value.length < 9) return '****';
+  return `${value.slice(0, 3)}****${value.slice(-2)}`;
+}
+function readEditedStudentId(submitted, stored) {
+  if (submitted === undefined || (stored && (submitted === stored || submitted === maskId(stored)))) {
+    return undefined;
+  }
+  return normalizeStudentIdNumber(submitted);
 }
 function maskBlood(bt) {
   if (!bt) return '';
@@ -63,6 +72,6 @@ function auditReveal(req, kind, count) {
 const { diffChanges, writeStudentAudit, adminActorName } = require('../../services/studentAudit');
 
 module.exports = {
-  parseRocOrIso, courseTypeLabel, maskId, maskBlood, looksMasked, wantReveal, auditReveal,
+  parseRocOrIso, courseTypeLabel, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal,
   diffChanges, writeStudentAudit, adminActorName,
 };

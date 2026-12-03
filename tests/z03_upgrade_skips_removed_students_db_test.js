@@ -261,7 +261,7 @@ async function main() {
       record: {}, students: draftStudents(rows, f.ids),
     }, 'test-admin');
     assert.deepEqual(result.missing, [
-      { key: 'students.1.student_code', label: '編輯時第 2 位學員「測試壬」的學員編號或身分證字號' },
+      { key: 'students.1.student_code', label: '編輯時第 2 位學員「測試壬」的學員編號或證號' },
     ]);
     assert.deepEqual(result.skipped_removed_students, [{ id: f.ids[0], name: '測試辛', position: 1 }]);
     assert.equal(writes.length, 0, '缺欄不寫 Ragic');

@@ -4,8 +4,9 @@
 export function maskIdNumber(id, reveal = false) {
   if (!id) return '—';
   if (reveal) return id;
-  if (String(id).length < 5) return '****';
-  return `${String(id).slice(0, 3)}****${String(id).slice(-2)}`;
+  const value = String(id);
+  if (value.length < 9) return '****';
+  return `${value.slice(0, 3)}****${value.slice(-2)}`;
 }
 
 export function maskBloodType(bt, reveal = false) {

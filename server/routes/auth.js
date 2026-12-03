@@ -44,6 +44,7 @@ const { requireAdminAuth, requireAdminRole } = require('../middlewares/adminAuth
 const { captureParentLineProfile } = require('../services/parentLineProfile');
 const { createParentIdentityBackofficeTask } = require('../services/parentIdentityBackoffice');
 const { formatPlainDate } = require('../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { startLegacyExpiryCountdown } = require('../services/legacyExpiryCountdown');
 
 const router = express.Router();
@@ -208,8 +209,6 @@ function _phoneHashForLog(phone) {
 }
 
 const TW_PHONE_RE = /^09\d{8}$/;
-// 台灣身分證字號（保守版）
-const TW_ID_RE = /^[A-Z][12]\d{8}$/;
 // HTML date input / API contract：YYYY-MM-DD
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // Email（寬鬆但足以擋空白 / 缺 @ / 缺網域）
@@ -314,7 +313,7 @@ async function _completeLocalZ03Claim(req, res, {
       studentInput,
       lineUid,
       parentName: claim.parent_name || '',
-      claimIdNumber: claim.student_id_number || '',
+      claimIdNumber: claim.student_id_number,
       claimGuesses,
       extraStudents,
       parentProfile,
@@ -1209,12 +1208,12 @@ async function _registerParentCore(req, res, resolveLineUid) {
       if (!sName) {
         return res.status(400).json({ error: `第 ${i + 1} 位學員姓名必填`, code: 'STUDENT_NAME_REQUIRED' });
       }
-      let idNum = String(s.id_number || '').trim().toUpperCase();
+      const idNum = normalizeStudentIdNumber(s.id_number);
       if (!idNum) {
-        return res.status(400).json({ error: `第 ${i + 1} 位學員身分證字號必填`, code: 'STUDENT_ID_REQUIRED' });
+        return res.status(400).json({ error: `第 ${i + 1} 位學員的${STUDENT_ID_LABEL}必填`, code: 'STUDENT_ID_REQUIRED' });
       }
-      if (!TW_ID_RE.test(idNum)) {
-        return res.status(400).json({ error: `第 ${i + 1} 位學員身分證字號格式錯誤`, code: 'ID_NUMBER_INVALID' });
+      if (!isValidStudentIdNumber(idNum)) {
+        return res.status(400).json({ error: `第 ${i + 1} 位學員的${STUDENT_ID_FORMAT_ERROR}`, code: 'ID_NUMBER_INVALID' });
       }
       const birthDate = String(s.birth_date || '').trim();
       if (!birthDate) {
@@ -1257,7 +1256,7 @@ async function _registerParentCore(req, res, resolveLineUid) {
     if (dupIdAt >= 0) {
       const firstAt = cleanStudents.findIndex((x) => x.id_number === cleanStudents[dupIdAt].id_number);
       return res.status(400).json({
-        error: `第 ${firstAt + 1} 位和第 ${dupIdAt + 1} 位學員的身分證字號相同，請確認`,
+        error: `第 ${firstAt + 1} 位和第 ${dupIdAt + 1} 位學員的證號相同，請確認`,
         code: 'STUDENT_ID_DUPLICATED',
       });
     }
@@ -1619,7 +1618,7 @@ async function _registerParentCore(req, res, resolveLineUid) {
       } catch (err) {
         if (err.code === 'STUDENT_ID_NUMBER_EXISTS') {
           return res.status(409).json({
-            error: `學員身分證字號 ${err.idNumber || ''} 已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服協助處理。`,
+            error: '此學員證號已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服協助處理。',
             code: 'STUDENT_ID_NUMBER_EXISTS',
           });
         }
@@ -1649,7 +1648,7 @@ async function _registerParentCore(req, res, resolveLineUid) {
       } catch (err) {
         if (err.code === 'STUDENT_ID_NUMBER_EXISTS') {
           return res.status(409).json({
-            error: `學員身分證字號 ${err.idNumber || ''} 已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服協助處理。`,
+            error: '此學員證號已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服協助處理。',
             code: 'STUDENT_ID_NUMBER_EXISTS',
           });
         }

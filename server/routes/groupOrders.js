@@ -26,6 +26,8 @@ const {
 const familyScope = require('../services/familyScope');
 const { requireParent, optionalParent } = require('../middlewares/parentAuth');
 const { maskName, maskNames } = require('../utils/piiMask');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const ragicWriteback = require('../services/ragicWriteback');
 const line = require('../services/line');
 const promotions = require('../services/promotions');
@@ -130,7 +132,7 @@ function cleanNewStudents(arr) {
   return arr
     .map((s) => ({
       name: String(s?.name || '').trim(),
-      id_number: s?.id_number ? String(s.id_number).trim().toUpperCase() : null,
+      id_number: normalizeStudentIdNumber(s?.id_number) || null,
       birth_date: s?.birth_date ? String(s.birth_date).trim() : null,
       gender: s?.gender ? String(s.gender).trim() : null,
       blood_type: s?.blood_type ? String(s.blood_type).trim() : null,
@@ -174,12 +176,28 @@ async function resolveBoundStudents(client, parentId, studentIds, newStudents, f
     let matched = null;
     if (s.id_number) {
       const m = await client.query(
-        `SELECT id, name FROM students
-          WHERE parent_id::text = ANY($1::text[]) AND id_number = $2 AND COALESCE(is_active, TRUE) = TRUE
-          LIMIT 1`,
+        `SELECT id, name, to_char(birth_date, 'YYYY-MM-DD') AS birth_date, parent_id FROM students
+          WHERE parent_id::text = ANY($1::text[]) AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE`,
         [scopeIds, s.id_number]
       );
-      matched = m.rows[0] || null;
+      const valid = isValidStudentIdNumber(s.id_number);
+      if (valid && m.rows.length === 1) {
+        matched = m.rows[0];
+      } else if (m.rows.length) {
+        const confirmed = m.rows.filter((row) => s.birth_date && row.birth_date === s.birth_date
+          && String(row.name || '').trim() === s.name);
+        const first = confirmed[0];
+        if (!first || (confirmed.length > 1 && (!valid || confirmed.some((row) => row.name !== first.name)))) {
+          throw Object.assign(new Error('無法確認是哪一筆學員資料，請核對姓名及生日，或聯絡櫃台協助。'),
+            { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+        }
+        // 等同家庭副本優先沿用自己的資料，其次用固定主鍵順序。
+        const ownCopies = confirmed.filter((row) => String(row.parent_id) === String(parentId));
+        matched = (ownCopies.length ? ownCopies : confirmed).reduce((earliest, row) => row.id < earliest.id ? row : earliest);
+      }
+      if (!matched && !valid) {
+        throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
+      }
     }
     if (!matched) {
       const m = await client.query(

@@ -45,6 +45,7 @@ function loadAdminPatch(db, schedule) {
     if (name === 'express') return { Router: () => router };
     if (name.endsWith('/models/db')) return { pool: { connect: async () => db } };
     if (name.endsWith('/dateTime')) return { formatPlainDate: x => x };
+    if (name.endsWith('/studentIdNumber.cjs')) return require('../../client/shared/studentIdNumber.cjs');
     if (name.endsWith('/paging')) return {};
     if (name.endsWith('/adminAuth')) return { requireAdminAuth() {}, isVenueInScope: () => true };
     if (name.endsWith('/requireResource')) return { requireResource: () => () => {} };

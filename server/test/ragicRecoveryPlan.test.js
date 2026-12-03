@@ -15,6 +15,14 @@ test('missing fields remain explicit and plans contain no raw personal data',()=
   assert.equal(result.payload_problems[0].invalid_id_format,true);assert.equal(result.automatic_replay_allowed,false);
   assert.equal(/PrivateChild|A123|private@example/.test(JSON.stringify(result)),false);
 });
+test('international ID and duplicate job entries use the same normalization as the worker', () => {
+  const child = { name: 'Fixture Child', birth_date: '2020-02-03', gender: '男', id_number: 'ＰＬ－００ ８１７' };
+  const pending = { ...base, state: 'pending', canonical_students: [child] };
+  assert.equal(planJob({ ...pending, payload_reference: { students: [child] } }).category, 'PENDING_NORMAL_WORKER');
+  const payload_reference = { students: [child, { ...child, id_number: 'pl-00817' }] };
+  const result = planJob({ ...pending, payload_reference });
+  assert.deepEqual(result.payload_problems, [{ index: 1, missing_fields: [], invalid_id_format: false, duplicate_identity: true }]);
+});
 test('identity conflict is never downgraded to automatic retry',()=>{
   const r=planJob({...base,last_error_code:'STUDENT_ID_NUMBER_EXISTS'});
   assert.equal(r.category,'IDENTITY_CONFLICT');assert.equal(r.upstream_identity_check,'NOT_RUN');assert.equal(r.automatic_replay_allowed,false);
