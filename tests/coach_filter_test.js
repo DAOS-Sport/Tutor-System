@@ -40,3 +40,16 @@ test('選項取自教練實際項目、去重並維持順序，空資料產生�
   assert.deepEqual(getTeachingItemOptions([]), []);
   assert.deepEqual(filterCoaches([]), []);
 });
+
+test('同項目的大小寫變體共用第一種寫法，選它能找到兩位教練', () => {
+  const supCoaches = [
+    { id: 'synthetic-a', name: '合成甲教練', teaching_items: ['SUP'] },
+    { id: 'synthetic-b', name: '合成乙教練', teaching_items: ['sup', ' sup '] },
+  ];
+  const options = getTeachingItemOptions(supCoaches);
+  assert.deepEqual(
+    { options, coaches: filterCoaches(supCoaches, { item: options[0] }) },
+    { options: ['SUP'], coaches: supCoaches },
+  );
+  assert.deepEqual(filterCoaches(supCoaches, { item: ' SuP ' }), supCoaches);
+});
