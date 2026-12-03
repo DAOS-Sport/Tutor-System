@@ -43,7 +43,7 @@ function bioState(len) {
     return {
       tone: 'text-brand-amber font-bold',
       label: `${len} / ${BIO_MAX}`,
-      warn: `超過 ${BIO_MAX} 字，家長端小卡只顯示兩行，多出來的會被截斷`,
+      warn: `建議約 ${BIO_MAX} 字，家長端小卡會完整顯示自介`,
     };
   }
   if (len >= BIO_SWEET_MIN) {

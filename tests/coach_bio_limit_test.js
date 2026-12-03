@@ -70,10 +70,10 @@ check('前端：超過建議長度給警語，但不擋儲存', () => {
   assert.ok(/maxLength=\{BIO_HARD_MAX\}/.test(src), '輸入框沒有套用防呆上限');
   assert.ok(/bioState\(/.test(src), '沒有字數狀態判定');
 
-  // 超過建議長度要警告「會被截斷」，而且不擋儲存。
+  // 超過建議長度仍完整顯示自介，也不擋儲存。
   const state = src.slice(src.indexOf('function bioState'), src.indexOf('function bioState') + 900);
   assert.ok(/len > BIO_MAX/.test(state), 'bioState 沒有判斷超過建議長度');
-  assert.ok(/截斷/.test(state), '超過時的警語沒有講「會被截斷」—— 那是教練唯一需要知道的後果');
+  assert.match(state, /建議約 \$\{BIO_MAX\} 字，家長端小卡會完整顯示自介/);
   assert.ok(/brand-amber/.test(state), '警語不是警示色');
 
   // 儲存只擋防呆上限，不擋 40 —— 擋了就與「只給警語」自相矛盾。
