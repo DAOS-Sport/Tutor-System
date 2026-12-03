@@ -60,7 +60,7 @@ check('後端真的擋長度，而且不靜默截斷', () => {
   const soft = /const BIO_MAX = (\d+);/.exec(page);
   assert.ok(soft && Number(soft[1]) < max,
     '前端的建議長度應小於防呆上限');
-  assert.ok(Number(soft[1]) === 40, '建議長度應為 40（家長端 line-clamp-2 約兩行）');
+  assert.ok(Number(soft[1]) === 40, '教練編輯頁的建議長度應為 40');
 });
 
 check('前端：超過建議長度給警語，但不擋儲存', () => {
@@ -91,11 +91,14 @@ check('預覽已移除，不得留下殘骸', () => {
   assert.ok(!/BioPreviewCard/.test(src), '預覽卡仍在（已決定移除）');
   assert.ok(!/NT\$ 9,000/.test(src), '假的示意價格仍留在頁面上');
   assert.ok(!/import CoachCard/.test(src), '教練端頁面引用了家長端小卡');
+});
 
-  // 家長端小卡仍必須是 line-clamp-2 —— BIO_MAX=40 這個數字是從它算出來的。
+check('家長端小卡：簡介可完整換行', () => {
   const card = stripComments(fs.readFileSync(CARD, 'utf8'));
-  assert.ok(/line-clamp-2/.test(card),
-    '家長端小卡已不是 line-clamp-2 —— 建議長度 40 是從兩行推算的，要跟著重算');
+  const bio = card.match(/<p className="([^"]*)">\{coach\.bio\}<\/p>/);
+  assert.ok(bio, '找不到家長小卡簡介');
+  assert.match(bio[1], /\bbreak-words\b/);
+  assert.doesNotMatch(bio[1], /line-clamp|\btruncate\b/);
 });
 
 check('詳細介紹：與短簡介是兩個欄位，各自儲存', () => {
