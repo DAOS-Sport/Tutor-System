@@ -28,6 +28,7 @@ const { cleanVenueList } = require('./coachVenueScope');
 const { normalizePhone, normalizeStudentName, isCanonicalMobilePhone } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
 const { createParentIdentityBackofficeTask } = require('./parentIdentityBackoffice');
+const { extractH01TeachingItems } = require('./teachingItems');
 // Ragic 表單 / 欄位對應唯一來源（凍結點）：H01 LINE UID 欄位、場館欄位、角色關鍵字
 const {
   H01,
@@ -999,6 +1000,22 @@ async function _syncStaffCoefficientImpl() {
   };
 }
 
+// 教學項目只用來顯示、Ragic 是權威，所以不走員工差異套用（那會連帶重寫姓名、場館等）。
+// 整輪跑完一次批次寫入：這輪新建的教練列也寫得到；IS DISTINCT FROM 讓沒變的列不被改寫。
+async function _writeCoachTeachingItems(client, itemsByStaff) {
+  if (!itemsByStaff.size) return 0;
+  const rows = [...itemsByStaff].map(([staff_key, items]) => ({ staff_key, items }));
+  const r = await client.query(
+    `UPDATE coaches c
+        SET teaching_items = v.items, updated_at = NOW()
+       FROM jsonb_to_recordset($1::jsonb) AS v(staff_key text, items text[])
+      WHERE UPPER(TRIM(c.ragic_employee_id)) = v.staff_key
+        AND c.teaching_items IS DISTINCT FROM v.items`,
+    [JSON.stringify(rows)]
+  );
+  return r.rowCount;
+}
+
 // 既有 diff/staging 邏輯，資料來源改讀 ragic_h01_shadow（由 _shadowPullH01Impl
 // 維護），不再直接呼叫 Ragic API。
 async function _reconcileH01FromShadowImpl() {
@@ -1081,6 +1098,7 @@ async function _reconcileH01FromShadowImpl() {
       else venuesByStaff.set(vr.staff_id, [vr.venue_id]);
     }
     const seenKeys = new Set();
+    const teachingItemsByStaff = new Map();
     let applied = 0;
     let failed = 0;
     let h01Unmatched = 0;
@@ -1156,6 +1174,8 @@ async function _reconcileH01FromShadowImpl() {
           : isLifeguard ? 'lifeguard'
             : 'staff';
       const isActive = (r['在職狀態'] || r['3000945']) === '在職';
+      const teachingItems = extractH01TeachingItems(r);
+      if (isActive && teachingItems) teachingItemsByStaff.set(_normalizeStaffId(id), teachingItems);
       // Task #90：解析 Ragic H01 多場館欄位（主場館 + 支援場館），合併為陣列
       // Task #95：立即 resolve 成 venue 代碼再比對 / 入 payload（見上方註解）
       const venueIds = resolveVenues(_extractStaffVenueIds(r));
@@ -1306,6 +1326,15 @@ async function _reconcileH01FromShadowImpl() {
      }
     }
 
+    let teachingItemsUpdated = 0;
+    try {
+      teachingItemsUpdated = await _writeCoachTeachingItems(applyClient, teachingItemsByStaff);
+    } catch (err) {
+      failed++;
+      staffErrors.push(`教學項目：${err.message}`);
+      console.warn('[Ragic sync] coach teaching_items write failed: %s', err.message);
+    }
+
     if (h01Unmatched > 0) {
       const sampleText = h01Warnings.slice(0, 3)
         .map((w) => `${w.reason}:${w.emp_id || w.ragic_data_no || w.ragic_record_id || 'unknown'}`)
@@ -1330,6 +1359,7 @@ async function _reconcileH01FromShadowImpl() {
     if (failed > 0) {
       return {
         synced: applied, applied, failed, partial: true,
+        teaching_items_updated: teachingItemsUpdated,
         h01_unmatched_staff_warning: h01Unmatched,
         h01_unmatched_staff_warning_samples: h01Warnings.slice(0, 10),
         error: `${failed} 筆員工同步失敗（詳見伺服器 log，其餘 ${applied} 筆已正常套用）：${staffErrors[0]}`,
@@ -1339,6 +1369,7 @@ async function _reconcileH01FromShadowImpl() {
     return {
       synced: applied,
       applied,
+      teaching_items_updated: teachingItemsUpdated,
       h01_unmatched_staff_warning: h01Unmatched,
       h01_unmatched_staff_warning_samples: h01Warnings.slice(0, 10),
       skipped: false,
@@ -4992,5 +5023,6 @@ module.exports = {
 	    publicStagingRow: _publicStagingRow,
     sanitizeH01RawRow: _sanitizeH01RawRow,
     reconcileH23FromShadowImpl: _reconcileH23FromShadowImpl,
+    reconcileH01FromShadowImpl: _reconcileH01FromShadowImpl,
   },
 };
