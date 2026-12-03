@@ -159,7 +159,7 @@ async function cleanup() {
 
     await t('G0 重現 10/20 手動修正後的狀態（已解決、原因仍是打錯字、兩筆同名）：填對名字就綁定', async () => {
       const f = await family('Z', { status: 'resolved', reason: 'IDENTITY_NOT_FOUND', classification: 'MANUAL_REVIEW',
-        students: [{ name: '林語彤', id: 'Q200000001' }, { name: '林語彤', id: 'Q200000001' }] });
+        students: [{ name: '林語彤', id: 'Q200000015' }, { name: '林語彤', id: 'Q200000015' }] });
       const r = await claim(f, '林語彤');
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.status, 'bound_and_logged_in');
@@ -167,7 +167,7 @@ async function cleanup() {
 
     await t('G1 已被打錯字鎖住、登記兩筆同名：家長填對名字就綁定', async () => {
       const f = await family('A', { status: 'manual_review', reason: 'IDENTITY_NOT_FOUND',
-        students: [{ name: '林語彤', id: 'Q200000001' }, { name: '林語彤', id: 'Q200000001' }] });
+        students: [{ name: '林語彤', id: 'Q200000015' }, { name: '林語彤', id: 'Q200000015' }] });
       const r = await claim(f, '林語彤');
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.status, 'bound_and_logged_in');
@@ -276,19 +276,27 @@ async function cleanup() {
     });
 
     await t('G12 註冊頁先填新弟弟、第二位才填已登記的孩子：照樣過，連到已登記的那位', async () => {
-      const f = await family('L', { students: [{ name: '陳冠宇', id: 'H123456789' }] });
+      const onFileId = 'H100000026';
+      const f = await family('L', { students: [{ name: '陳冠宇', id: onFileId }] });
       const venue = (await pool.query(`SELECT id FROM venues ORDER BY id LIMIT 1`)).rows[0].id;
       currentUid = uid();
       process.env.RAGIC_PARENT_OUTBOX = 'true';
-      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/parent-register-line`, {
+      const submit = (idNumber) => fetch(`http://127.0.0.1:${server.address().port}/api/auth/parent-register-line`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id_token: `tok-${crypto.randomUUID()}`,
           parent: { name: '閘門測試家長', phone: f.phone, email: `gate.${suffix}@example.invalid`, gender: '生理女', primary_venue_id: venue },
           students: [
             { name: '林小華', id_number: 'A123456789', birth_date: '2020-01-01', gender: '生理男', blood_type: '不清楚' },
-            { name: '陳冠宇', id_number: 'H123456789', birth_date: '2018-03-04', gender: '生理男', blood_type: '不清楚' },
+            { name: '陳冠宇', id_number: idNumber, birth_date: '2018-03-04', gender: '生理男', blood_type: '不清楚' },
           ] }),
       });
+      const wrongCheckDigit = (Number(onFileId.at(-1)) + 1) % 10;
+      const rejected = await submit(onFileId.slice(0, -1) + wrongCheckDigit);
+      assert.equal(rejected.status, 400);
+      assert.equal((await rejected.json()).code, 'ID_NUMBER_INVALID');
+      assert.deepEqual(await attempts(f), []);
+
+      const res = await submit(onFileId);
       const body = await res.json();
       assert.equal(res.status, 200, JSON.stringify(body));
       assert.equal(body.status, 'registered_and_logged_in');
@@ -299,9 +307,9 @@ async function cleanup() {
     });
 
     await t('G13 註冊新增：只差一字的兄弟姊妹、登記那位有不同身分證 → 另建、標 NEW_SIMILAR', async () => {
-      const f = await family('M', { students: [{ name: '蔡承恩', id: 'H123456789' }] });
+      const f = await family('M', { students: [{ name: '蔡承恩', id: 'H100000026' }] });
       const r = await claimZ03Identity({ phone: f.phone, studentName: '蔡承安', lineUid: uid(),
-        studentInput: { name: '蔡承安', id_number: 'H223456789' }, allowStudentAppend: true });
+        studentInput: { name: '蔡承安', id_number: 'H200000037' }, allowStudentAppend: true });
       assert.equal(r.student.name, '蔡承安');
       assert.deepEqual(await attempts(f), [{ outcome: 'NEW_SIMILAR', matched_name: '蔡承恩' }]);
     });
@@ -323,9 +331,9 @@ async function cleanup() {
     });
 
     await t('G15 Ragic 已移除的歷史學員不能拿來靠身分證或差一字過關', async () => {
-      const f = await family('P', { students: [{ name: '張舊生', id: 'K123456789' }, { name: '張現生' }] });
+      const f = await family('P', { students: [{ name: '張舊生', id: 'K100000046' }, { name: '張現生' }] });
       await pool.query(`UPDATE ragic_z03_students SET present_in_latest_payload = FALSE WHERE z03_record_id=$1 AND name_raw='張舊生'`, [f.id]);
-      const byId = await claim(f, '某某某', { student_id_number: 'K123456789' });
+      const byId = await claim(f, '某某某', { student_id_number: 'K100000046' });
       assert.equal(byId.status, 409, JSON.stringify(byId.body));
       const near = await claim(f, '張舊升');
       assert.equal(near.status, 409, JSON.stringify(near.body));
@@ -333,11 +341,11 @@ async function cleanup() {
     });
 
     await t('G16 註冊頁挑核對對象和核對端一致：完全同名照樣看 Ragic 已移除的學員，填寫順序不影響', async () => {
-      const f = await family('Q', { students: [{ name: '張舊生', id: 'K123456789' }] });
+      const f = await family('Q', { students: [{ name: '張舊生', id: 'K100000046' }] });
       await pool.query(`UPDATE ragic_z03_students SET present_in_latest_payload = FALSE WHERE z03_record_id=$1`, [f.id]);
       const pick = await pickRegistrationClaimStudent(f.phone, [{ name: '新弟弟' }, { name: '張舊生' }]);
       assert.equal(pick.student.name, '張舊生');
-      const byIdOnRemoved = await pickRegistrationClaimStudent(f.phone, [{ name: '新弟弟' }, { name: '某某某', id_number: 'K123456789' }]);
+      const byIdOnRemoved = await pickRegistrationClaimStudent(f.phone, [{ name: '新弟弟' }, { name: '某某某', id_number: 'K100000046' }]);
       assert.equal(byIdOnRemoved.student.name, '新弟弟');
     });
 
@@ -463,8 +471,8 @@ async function cleanup() {
       `SELECT guess_count FROM parent_claim_attempts WHERE phone_canonical=$1 ORDER BY id`, [f.phone])).rows.map((r) => r.guess_count);
 
     await t('G17 [只差一字的新弟弟, 已登記的孩子]：連結已登記的、另建弟弟、記 NEW_SIMILAR、弟弟送 Ragic', async () => {
-      const f = await family('O', { students: [{ name: '陳冠宇', id: 'H123456789' }] });
-      const r = await register(f, [kid('陳冠廷', 'H223456789'), kid('陳冠宇', 'H123456789')]);
+      const f = await family('O', { students: [{ name: '陳冠宇', id: 'H100000026' }] });
+      const r = await register(f, [kid('陳冠廷', 'H200000037'), kid('陳冠宇', 'H100000026')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['陳冠宇', '陳冠廷']);
       assert.deepEqual(await attempts(f), [{ outcome: 'NEW_SIMILAR', matched_name: '陳冠宇' }]);
@@ -474,8 +482,8 @@ async function cleanup() {
     });
 
     await t('G18 [兩位都已登記]：兩位都連結、不送 Ragic 新增', async () => {
-      const f = await family('W', { students: [{ name: '黃大寶', id: 'A123456780' }, { name: '黃二寶', id: 'A223456789' }] });
-      const r = await register(f, [kid('黃二寶', 'A223456789'), kid('黃大寶', 'A123456780')]);
+      const f = await family('W', { students: [{ name: '黃大寶', id: 'A100000056' }, { name: '黃二寶', id: 'A200000067' }] });
+      const r = await register(f, [kid('黃二寶', 'A200000067'), kid('黃大寶', 'A100000056')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['黃二寶', '黃大寶']);
       assert.deepEqual(await appended(f), []);
@@ -486,8 +494,8 @@ async function cleanup() {
     });
 
     await t('G19 [已登記的放第一位, 完全新的孩子]：兩位都建、新孩子送 Ragic', async () => {
-      const f = await family('X', { students: [{ name: '張小明', id: 'B123456789' }] });
-      const r = await register(f, [kid('張小明', 'B123456789'), kid('李大同', 'C123456789')]);
+      const f = await family('X', { students: [{ name: '張小明', id: 'B100000075' }] });
+      const r = await register(f, [kid('張小明', 'B100000075'), kid('李大同', 'C100000085')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['張小明', '李大同']);
       assert.deepEqual(await appended(f), ['李大同']);
@@ -496,8 +504,8 @@ async function cleanup() {
     });
 
     await t('G20 填 4 位：擋下、不靜默丟掉第 4 位、不算猜測', async () => {
-      const f = await family('R', { students: [{ name: '許一號', id: 'D123456789' }] });
-      const r = await register(f, [kid('許一號', 'D123456789'), kid('許二號', 'D223456789'), kid('許三號', 'E123456789'), kid('許四號', 'E223456789')]);
+      const f = await family('R', { students: [{ name: '許一號', id: 'D100000095' }] });
+      const r = await register(f, [kid('許一號', 'D100000095'), kid('許二號', 'D200000104'), kid('許三號', 'E100000112'), kid('許四號', 'E200000123')]);
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.equal(r.body.code, 'CLAIM_TOO_MANY_STUDENTS');
       assert.deepEqual(await kids(f), []);
@@ -505,11 +513,11 @@ async function cleanup() {
     });
 
     await t('G21 一位同名但身分證和登記的不同：身分證為主，另建成這一戶的新孩子、不連到登記的那位', async () => {
-      const f = await family('S', { students: [{ name: '鄭甲', id: 'F123456789' }, { name: '鄭乙乙', id: 'F223456789' }] });
-      const r = await register(f, [kid('鄭甲', 'F123456789'), kid('鄭乙乙', 'G123456789')]);
+      const f = await family('S', { students: [{ name: '鄭甲', id: 'F100000131' }, { name: '鄭乙乙', id: 'F200000142' }] });
+      const r = await register(f, [kid('鄭甲', 'F100000131'), kid('鄭乙乙', 'G100000150')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(sorted(await kids(f)), sorted(['鄭甲', '鄭乙乙']));
-      assert.deepEqual(await localId(f, '鄭乙乙'), ['G123456789']);
+      assert.deepEqual(await localId(f, '鄭乙乙'), ['G100000150']);
       assert.equal(await onFileLinked(f, '鄭乙乙'), 0);
       assert.ok(await onFileLinked(f, '鄭甲') > 0);
       assert.deepEqual(await appended(f), ['鄭乙乙']);
@@ -517,8 +525,8 @@ async function cleanup() {
     });
 
     await t('G22 同一位孩子填兩次：入口擋下（身分證重複）、不算猜測', async () => {
-      const f = await family('T', { students: [{ name: '蘇小晴', id: 'J123456789' }] });
-      const r = await register(f, [kid('蘇小晴', 'J123456789'), kid('蘇小晴', 'J123456789')]);
+      const f = await family('T', { students: [{ name: '蘇小晴', id: 'J100000161' }] });
+      const r = await register(f, [kid('蘇小晴', 'J100000161'), kid('蘇小晴', 'J100000161')]);
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.equal(r.body.code, 'STUDENT_ID_DUPLICATED');
       assert.deepEqual(await kids(f), []);
@@ -526,8 +534,8 @@ async function cleanup() {
     });
 
     await t('G23 沒有同名／身分證對上、只靠一位差一字：建新帳號、不碰舊系統那一戶', async () => {
-      const f = await family('U', { students: [{ name: '林語彤', id: 'Q200000001' }] });
-      const r = await register(f, [kid('林語桐', 'K123456789'), kid('周新新', 'K223456789')]);
+      const f = await family('U', { students: [{ name: '林語彤', id: 'Q200000015' }] });
+      const r = await register(f, [kid('林語桐', 'K100000046'), kid('周新新', 'K200000173')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.status, 'registered_and_logged_in');
       assert.equal(r.body.linked_existing, false);
@@ -541,7 +549,7 @@ async function cleanup() {
     });
 
     await t('G24 多筆來源分不出主檔：已登記的連結、新孩子回傳已忽略', async () => {
-      const f = await family('V', { students: [{ name: '溫小一', id: 'L123456789' }] });
+      const f = await family('V', { students: [{ name: '溫小一', id: 'L100000180' }] });
       const twinId = `ZZGATEV2${suffix}`;
       made.sources.push(twinId);
       const twin = (await pool.query(
@@ -550,11 +558,11 @@ async function cleanup() {
         [twinId, f.phone])).rows[0];
       await pool.query(
         `INSERT INTO ragic_z03_students (z03_record_id,name_raw,name_normalized,id_number_raw,source_row_key,classification,present_in_latest_payload)
-         VALUES ($1,'溫小一','溫小一','L123456789','row-1','VALID',TRUE)`, [twin.id]);
+         VALUES ($1,'溫小一','溫小一','L100000180','row-1','VALID',TRUE)`, [twin.id]);
       await pool.query(
         `INSERT INTO ragic_z01_shadow(ragic_record_id,raw_data,fetched_at,last_seen_at,present_in_latest_pull) VALUES ($1,$2::jsonb,NOW(),NOW(),TRUE)`,
         [twinId, JSON.stringify({ ...shadows.get(f.phone), _ragicId: twinId })]);
-      const r = await register(f, [kid('溫小一', 'L123456789'), kid('溫小二', 'L223456789')]);
+      const r = await register(f, [kid('溫小一', 'L100000180'), kid('溫小二', 'L200000191')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.sync_state, 'DATA_RECONCILIATION_PENDING');
       assert.deepEqual(await kids(f), ['溫小一']);
@@ -562,24 +570,24 @@ async function cleanup() {
     });
 
     await t('G25 其餘學員靠身分證比對也只看 Ragic 還在的學員：對到已移除的那位就當新孩子', async () => {
-      const f = await family('Y', { students: [{ name: '簡現在', id: 'M123456780' }, { name: '簡舊生', id: 'M223456789' }] });
+      const f = await family('Y', { students: [{ name: '簡現在', id: 'M100000207' }, { name: '簡舊生', id: 'M200000218' }] });
       await pool.query(`UPDATE ragic_z03_students SET present_in_latest_payload = FALSE WHERE z03_record_id=$1 AND name_raw='簡舊生'`, [f.id]);
       // Ragic 最新資料裡也已經沒有簡舊生（路由會先用 shadow 重建學員列）。
       const raw = shadows.get(f.phone);
       raw._subtable_1001119 = Object.fromEntries(Object.entries(raw._subtable_1001119).filter(([, row]) => row[1001115] !== '簡舊生'));
       await pool.query(`UPDATE ragic_z01_shadow SET raw_data=$2::jsonb WHERE ragic_record_id=$1`, [f.sourceId, JSON.stringify(raw)]);
-      const r = await register(f, [kid('簡現在', 'M123456780'), kid('簡改名', 'M223456789')]);
+      const r = await register(f, [kid('簡現在', 'M100000207'), kid('簡改名', 'M200000218')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['簡改名', '簡現在']);
       assert.deepEqual(await appended(f), ['簡改名']);
     });
 
     await t('G26 身分證不同的同名孩子放第一位：結果和 G21 相同（填寫順序不影響）', async () => {
-      const f = await family('d', { students: [{ name: '鄭甲', id: 'F123456789' }, { name: '鄭乙乙', id: 'F223456789' }] });
-      const r = await register(f, [kid('鄭乙乙', 'G123456789'), kid('鄭甲', 'F123456789')]);
+      const f = await family('d', { students: [{ name: '鄭甲', id: 'F100000131' }, { name: '鄭乙乙', id: 'F200000142' }] });
+      const r = await register(f, [kid('鄭乙乙', 'G100000150'), kid('鄭甲', 'F100000131')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(sorted(await kids(f)), sorted(['鄭甲', '鄭乙乙']));
-      assert.deepEqual(await localId(f, '鄭乙乙'), ['G123456789']);
+      assert.deepEqual(await localId(f, '鄭乙乙'), ['G100000150']);
       assert.equal(await onFileLinked(f, '鄭乙乙'), 0);
       assert.ok(await onFileLinked(f, '鄭甲') > 0);
       assert.deepEqual(await appended(f), ['鄭乙乙']);
@@ -588,7 +596,7 @@ async function cleanup() {
 
     await t('G27 只有身分證不同的同名孩子＋新孩子：同名證明是這一戶，兩位都另建並送 Ragic', async () => {
       const f = await family('a', { students: [{ name: '鄭丙丙', id: 'F323456789' }] });
-      const r = await register(f, [kid('鄭丙丙', 'G223456789'), kid('全新人', 'G123456780')]);
+      const r = await register(f, [kid('鄭丙丙', 'G200000223'), kid('全新人', 'G100000230')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal((await z03(f)).status, 'resolved');
       assert.deepEqual(sorted(await kids(f)), sorted(['鄭丙丙', '全新人']));
@@ -598,18 +606,18 @@ async function cleanup() {
     });
 
     await t('G28 建新帳號的路徑也照名字數算冷靜：已錯 4 個名字，再送 2 個就冷靜', async () => {
-      const f = await family('b', { students: [{ name: '林語彤', id: 'Q200000001' }] });
+      const f = await family('b', { students: [{ name: '林語彤', id: 'Q200000015' }] });
       const bad = uid();
       for (let i = 0; i < 4; i += 1) assert.equal((await claim(f, `錯名${i}號`, {}, bad)).status, 409);
-      const r = await register(f, [kid('林語桐', 'K123456780'), kid('周新新', 'K223456781')], bad);
+      const r = await register(f, [kid('林語桐', 'K100000242'), kid('周新新', 'K200000253')], bad);
       assert.equal(r.status, 429, JSON.stringify(r.body));
       assert.equal(r.body.code, 'CLAIM_COOLDOWN');
       assert.deepEqual(await kids(f), []);
     });
 
     await t('G29 走註冊頁：靠身分證對上登記的孩子（姓名打錯）＋新孩子 → 連結登記的、新孩子送 Ragic', async () => {
-      const f = await family('c', { students: [{ name: '王大明', id: 'N123456789' }] });
-      const r = await register(f, [kid('王大名', 'N123456789'), kid('王小新', 'N223456789')]);
+      const f = await family('c', { students: [{ name: '王大明', id: 'N100000262' }] });
+      const r = await register(f, [kid('王大名', 'N100000262'), kid('王小新', 'N200000273')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['王大明', '王小新']);
       assert.deepEqual((await attempts(f)).map((a) => a.outcome), ['PASSED_ID']);
@@ -617,8 +625,8 @@ async function cleanup() {
     });
 
     await t('G30 同名但身分證不同＋差一字的新孩子：綁進這一戶、兩位都另建，不另開一戶', async () => {
-      for (const [tag, order] of [['e', [kid('鄭丙丙', 'G223456789'), kid('鄭丙乙', 'G123456780')]],
-                                  ['h', [kid('鄭丙乙', 'G123456780'), kid('鄭丙丙', 'G223456789')]]]) {
+      for (const [tag, order] of [['e', [kid('鄭丙丙', 'G200000223'), kid('鄭丙乙', 'G100000230')]],
+                                  ['h', [kid('鄭丙乙', 'G100000230'), kid('鄭丙丙', 'G200000223')]]]) {
         const f = await family(tag, { students: [{ name: '鄭丙丙', id: 'F323456789' }] });
         const r = await register(f, order);
         assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -633,20 +641,20 @@ async function cleanup() {
 
     await t('G31 同名孩子在 Ragic 留有已移除、身分證不同的舊列：不拿舊列擋人', async () => {
       const withRemovedTwin = async (tag) => {
-        const f = await family(tag, { students: [{ name: '林小華', id: 'S123456789' }, { name: '林小華', id: 'S223456789' }] });
-        await pool.query(`UPDATE ragic_z03_students SET present_in_latest_payload = FALSE WHERE z03_record_id=$1 AND id_number_raw='S223456789'`, [f.id]);
+        const f = await family(tag, { students: [{ name: '林小華', id: 'S100000284' }, { name: '林小華', id: 'S200000295' }] });
+        await pool.query(`UPDATE ragic_z03_students SET present_in_latest_payload = FALSE WHERE z03_record_id=$1 AND id_number_raw='S200000295'`, [f.id]);
         const raw = shadows.get(f.phone);
-        raw._subtable_1001119 = Object.fromEntries(Object.entries(raw._subtable_1001119).filter(([, row]) => row[1001118] !== 'S223456789'));
+        raw._subtable_1001119 = Object.fromEntries(Object.entries(raw._subtable_1001119).filter(([, row]) => row[1001118] !== 'S200000295'));
         await pool.query(`UPDATE ragic_z01_shadow SET raw_data=$2::jsonb WHERE ragic_record_id=$1`, [f.sourceId, JSON.stringify(raw)]);
         return f;
       };
       const f = await withRemovedTwin('f');
-      const r = await register(f, [kid('林小華', 'S123456789'), kid('新寶寶', 'S123456780')]);
+      const r = await register(f, [kid('林小華', 'S100000284'), kid('新寶寶', 'S100000300')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['新寶寶', '林小華']);
       assert.equal((await z03(f)).status, 'resolved');
       const g = await withRemovedTwin('g');
-      const r2 = await register(g, [kid('林小華', 'S123456789'), kid('林小樺', 'S223456780')]);
+      const r2 = await register(g, [kid('林小華', 'S100000284'), kid('林小樺', 'S200000311')]);
       assert.equal(r2.status, 200, JSON.stringify(r2.body));
       assert.equal((await z03(g)).status, 'resolved', '連進舊家庭，不是另開新帳號');
       assert.deepEqual((await outbox(g)).map((o) => o.operation), ['BIND_Z01_LINE_UID']);
@@ -654,11 +662,11 @@ async function cleanup() {
 
     await t('G32 只填一位、同名但身分證不同：不擋，當新孩子掛在這一戶下、不連到登記的那位', async () => {
       const f = await family('i', { students: [{ name: '鄭丁丁', id: 'F423456789' }] });
-      const r = await register(f, [kid('鄭丁丁', 'G123456781')]);
+      const r = await register(f, [kid('鄭丁丁', 'G100000329')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal((await z03(f)).status, 'resolved');
       assert.deepEqual(await kids(f), ['鄭丁丁']);
-      assert.deepEqual(await localId(f, '鄭丁丁'), ['G123456781']);
+      assert.deepEqual(await localId(f, '鄭丁丁'), ['G100000329']);
       assert.equal(await onFileLinked(f, '鄭丁丁'), 0);
       assert.deepEqual(await appended(f), ['鄭丁丁']);
       assert.deepEqual(await attempts(f), [{ outcome: 'NEW_SIMILAR', matched_name: '鄭丁丁' }]);
@@ -669,9 +677,9 @@ async function cleanup() {
       const parentId = (await pool.query(
         `INSERT INTO parents (phone,name,is_active) VALUES ($1,'閘門測試家長',TRUE) RETURNING id`, [f.phone])).rows[0].id;
       await pool.query(`INSERT INTO students (parent_id,name,id_number,is_active) VALUES ($1,'鄭戊戊','F523456789',TRUE)`, [parentId]);
-      const r = await register(f, [kid('鄭戊戊', 'G123456782')]);
+      const r = await register(f, [kid('鄭戊戊', 'G100000338')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.deepEqual(sorted(await localId(f, '鄭戊戊')), ['F523456789', 'G123456782']);
+      assert.deepEqual(sorted(await localId(f, '鄭戊戊')), ['F523456789', 'G100000338']);
       assert.deepEqual(await appended(f), ['鄭戊戊']);
     });
 
@@ -683,10 +691,10 @@ async function cleanup() {
       const source = { _ragicId: sourceId, 1001101: '閘門測試家長', 1001100: phone, 1006846: lineUid,
         _subtable_1001119: { 'row-1': { 1001115: '鄭己己', 1001118: 'F623456789', 1004090: phone } } };
       const r = await completeTrueUidRegistration({ source, lineUid, ownershipVerified: true,
-        parentProfile: { name: '閘門測試家長', phone }, students: [kid('鄭己己', 'G123456783')] });
+        parentProfile: { name: '閘門測試家長', phone }, students: [kid('鄭己己', 'G100000347')] });
       assert.notEqual(r.sync_state, 'SYNCED');
       const f = { phone };
-      assert.deepEqual(sorted(await localId(f, '鄭己己')), ['F623456789', 'G123456783']);
+      assert.deepEqual(sorted(await localId(f, '鄭己己')), ['F623456789', 'G100000347']);
       assert.deepEqual(await appended(f), ['鄭己己']);
     });
 
@@ -707,28 +715,28 @@ async function cleanup() {
         WHERE p.phone=$1 AND s.name=$2`, [f.phone, name])).rows;
 
     await t('G35 舊系統預建家長同時是 Z03 家庭：多填的舊系統孩子補上身分證、照樣送 Ragic、不另建', async () => {
-      const f = await family('l', { students: [{ name: '鄭庚庚', id: 'F173456781' }] });
+      const f = await family('l', { students: [{ name: '鄭庚庚', id: 'F100000355' }] });
       await prebuilt(f, [{ name: '鄭庚庚' }, { name: '鄭辛辛' }]);
-      const r = await register(f, [kid('鄭庚庚', 'F173456781'), kid('鄭辛辛', 'G173456782')]);
+      const r = await register(f, [kid('鄭庚庚', 'F100000355'), kid('鄭辛辛', 'G100000365')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.deepEqual(await localRows(f, '鄭辛辛'), [{ id_number: 'G173456782', birth_date: '2019-01-01', gender: '生理男' }]);
+      assert.deepEqual(await localRows(f, '鄭辛辛'), [{ id_number: 'G100000365', birth_date: '2019-01-01', gender: '生理男' }]);
       assert.deepEqual(await appended(f), ['鄭辛辛']);
-      assert.deepEqual(await appendedFields(f, '鄭辛辛'), [{ id_number: 'G173456782', birth_date: '2019-01-01', gender: '生理男' }]);
+      assert.deepEqual(await appendedFields(f, '鄭辛辛'), [{ id_number: 'G100000365', birth_date: '2019-01-01', gender: '生理男' }]);
       assert.deepEqual(r.body.ignored_students || [], []);
     });
 
     await t('G36 多填的孩子對上的本地學員已在 Ragic（有 Ragic 編號）：不重複送 Ragic', async () => {
-      const f = await family('m', { students: [{ name: '鄭壬壬', id: 'F183456781' }] });
+      const f = await family('m', { students: [{ name: '鄭壬壬', id: 'F100000373' }] });
       await prebuilt(f, [{ name: '鄭壬壬' }, { name: '鄭癸癸', ragicId: `ZZR${suffix}` }]);
-      const r = await register(f, [kid('鄭壬壬', 'F183456781'), kid('鄭癸癸', 'G183456782')]);
+      const r = await register(f, [kid('鄭壬壬', 'F100000373'), kid('鄭癸癸', 'G100000383')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal((await localRows(f, '鄭癸癸')).length, 1);
       assert.deepEqual(await appended(f), []);
     });
 
     await t('G37 同一次註冊兩位新孩子身分證相同：入口擋下、不建學員、不算猜測', async () => {
-      const f = await family('n', { students: [{ name: '鄭子子', id: 'F193456781' }] });
-      const r = await register(f, [kid('鄭子子', 'F193456781'), kid('鄭丑丑', 'G193456782'), kid('鄭寅寅', 'G193456782')]);
+      const f = await family('n', { students: [{ name: '鄭子子', id: 'F100000391' }] });
+      const r = await register(f, [kid('鄭子子', 'F100000391'), kid('鄭丑丑', 'G100000409'), kid('鄭寅寅', 'G100000409')]);
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.equal(r.body.code, 'STUDENT_ID_DUPLICATED');
       assert.deepEqual(await kids(f), []);
@@ -739,27 +747,27 @@ async function cleanup() {
     await t('G38 全新電話（建新帳號路徑）同一位孩子填兩次：入口擋下', async () => {
       const f = { phone: `0977${suffix}` };
       made.phones.push(f.phone);
-      const r = await register(f, [kid('周丙丙', 'G103456782'), kid('周丙丙', 'G103456782')]);
+      const r = await register(f, [kid('周丙丙', 'G100000418'), kid('周丙丙', 'G100000418')]);
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.equal(r.body.code, 'STUDENT_ID_DUPLICATED');
       assert.deepEqual(await kids(f), []);
     });
 
     await t('G39 多填的孩子和登記的同名、身分證不同：不接走沒身分證的預建學員，另建', async () => {
-      const f = await family('o', { students: [{ name: '鄭辰辰', id: 'F143456781' }, { name: '鄭卯卯', id: 'F153456781' }] });
+      const f = await family('o', { students: [{ name: '鄭辰辰', id: 'F100000426' }, { name: '鄭卯卯', id: 'F100000435' }] });
       await prebuilt(f, [{ name: '鄭辰辰' }, { name: '鄭卯卯' }]);
-      const r = await register(f, [kid('鄭辰辰', 'F143456781'), kid('鄭卯卯', 'G153456782')]);
+      const r = await register(f, [kid('鄭辰辰', 'F100000426'), kid('鄭卯卯', 'G100000445')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.deepEqual(sorted((await localRows(f, '鄭卯卯')).map((x) => x.id_number || '')), ['', 'G153456782']);
-      assert.deepEqual(await appendedFields(f, '鄭卯卯'), [{ id_number: 'G153456782', birth_date: '2019-01-01', gender: '生理男' }]);
+      assert.deepEqual(sorted((await localRows(f, '鄭卯卯')).map((x) => x.id_number || '')), ['', 'G100000445']);
+      assert.deepEqual(await appendedFields(f, '鄭卯卯'), [{ id_number: 'G100000445', birth_date: '2019-01-01', gender: '生理男' }]);
     });
 
     await t('G40 只填一位、和登記的同名但身分證不同：不接走沒身分證的預建學員，另建', async () => {
-      const f = await family('p', { students: [{ name: '鄭巳巳', id: 'F163456781' }] });
+      const f = await family('p', { students: [{ name: '鄭巳巳', id: 'F100000453' }] });
       await prebuilt(f, [{ name: '鄭巳巳' }]);
-      const r = await register(f, [kid('鄭巳巳', 'G163456782')]);
+      const r = await register(f, [kid('鄭巳巳', 'G100000463')]);
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.deepEqual(sorted((await localRows(f, '鄭巳巳')).map((x) => x.id_number || '')), ['', 'G163456782']);
+      assert.deepEqual(sorted((await localRows(f, '鄭巳巳')).map((x) => x.id_number || '')), ['', 'G100000463']);
       assert.deepEqual(await appended(f), ['鄭巳巳']);
     });
 
