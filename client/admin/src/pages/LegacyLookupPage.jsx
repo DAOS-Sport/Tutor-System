@@ -12,6 +12,7 @@ import TransactionTable from './legacyLookup/TransactionTable';
 import {
   COUNTER_EDIT_FIELDS,
   formatTaiwanDateTime,
+  shouldResetForm,
 } from './legacyLookup/constants';
 
 function errorMessage(e) {
@@ -66,6 +67,7 @@ export default function LegacyLookupPage() {
   const generation = useRef(0);
   const detailGen = useRef(0);
   const selectedIdRef = useRef(null);
+  const formOwnerRef = useRef(null);
   const toastTimerRef = useRef(null);
   const nameInputRef = useRef(null);
   const detailPanelRef = useRef(null);
@@ -97,17 +99,18 @@ export default function LegacyLookupPage() {
     try {
       const r = await http.get(`/legacy-lookup/${encodeURIComponent(id)}`, { skipAuthRedirect: background });
       if (gen !== detailGen.current) return;
-      if (preserveForm) {
-        setDetails((old) => (old?.id === id ? { ...old, sync: r.data.sync, match: r.data.match } : r.data));
-      } else {
+      if (shouldResetForm({ preserveForm, formOwnerId: formOwnerRef.current, responseId: r.data.id })) {
         setDetails(r.data);
         setForm(initialForm(r.data));
+        formOwnerRef.current = r.data.id;
+      } else {
+        setDetails((old) => (old?.id === id ? { ...old, sync: r.data.sync, match: r.data.match } : r.data));
       }
       setError('');
     } catch (e) {
       if (gen === detailGen.current && !background) setError(errorMessage(e));
     } finally {
-      if (gen === detailGen.current && !background) setDetailLoading(false);
+      if (gen === detailGen.current) setDetailLoading(false);
     }
   }, []);
 

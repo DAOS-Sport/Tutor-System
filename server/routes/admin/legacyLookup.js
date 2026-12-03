@@ -6,7 +6,7 @@ const { requireAdminAuth, requireAdminRole, getScopedVenueIds } = require('../..
 const { requireResource } = require('../../middlewares/requireResource');
 const { pool: mainPool } = require('../../models/db');
 const { listOrders, decodeCursor } = require('../../services/yazhengSync');
-const { packageFromSheetRow, matchPackages } = require('../../services/legacyLookupMatch');
+const { packageFromSheetRow, matchPackages, latestOrdersById } = require('../../services/legacyLookupMatch');
 const { legacyPool } = require('../../legacy-lookup/db');
 const { CLOSED_BY_COACH_STATUS, isClosedByCoach } = require('../../legacy-lookup/export');
 const {
@@ -54,7 +54,7 @@ async function allOrders() {
     orders.push(...page.orders);
     after = page.next ? decodeCursor(page.next) : null;
   } while (after);
-  return orders;
+  return latestOrdersById(orders);
 }
 
 async function loadPackagesWithMeta(req) {

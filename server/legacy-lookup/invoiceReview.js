@@ -277,7 +277,7 @@ function classifyPackageSection(pkg, groupEval, hasTextSearch) {
     isClosedByCoach(pkg) ||
     (Array.isArray(pkg.issues) && pkg.issues.length > 0) ||
     SYNC_WARNING_OR_ERROR.has(pkg.match?.result) ||
-    (groupEval && (groupEval.statusCode === 'CONFLICT' || groupEval.statusCode === 'INCOMPLETE'));
+    Boolean(groupEval?.needsReview);
   if (hasIssue) return 'issues';
   if (hasTextSearch && pkg.searchMatch) return 'search_hit';
   return 'other';

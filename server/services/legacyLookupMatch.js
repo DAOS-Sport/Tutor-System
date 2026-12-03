@@ -88,4 +88,15 @@ function packageFromSheetRow(row) {
   const isTestPhone = digits === '0912345678' || String(row['新系統有此電話家長'] ?? '') === '測試帳號';
   return { seq: String(row['舊系統單據序號']), phone_last4: isTestPhone ? null : phoneLast4(row['電話']), invoices, checked: false };
 }
-module.exports = { matchPackages, normalizeInvoice, phoneLast4, packageFromSheetRow };
+// 訂單快照依 (changed_at, id) 分頁；讀取途中被更新的訂單會在後面的頁再出現一次。
+// 同一張訂單只留最後讀到（最新）的那一版，避免重複計數或採用已撤銷前的舊版。
+function latestOrdersById(orders) {
+  const byId = new Map();
+  for (const order of orders) {
+    byId.delete(order.enrollment_id);
+    byId.set(order.enrollment_id, order);
+  }
+  return [...byId.values()];
+}
+
+module.exports = { matchPackages, normalizeInvoice, phoneLast4, packageFromSheetRow, latestOrdersById };

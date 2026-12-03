@@ -205,3 +205,82 @@ test('同發票 10 項一致性檢查涵蓋一致、衝突、資料不足與單�
   assert.equal(incomplete.statusCode, 'INCOMPLETE');
   assert.equal(incomplete.statusLabel, '資料不足・合併待確認');
 });
+
+test('同發票成員分屬不同分區時，整組仍排在同一頁', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const pkg = (id, date, invoice, matchResult) => ({
+    id, oldId: id.replace(/\D/g, ''), student: `測試學員${id}`, parent: '', phone: '0900000009',
+    studentId: `TS${id}`, coach: '教練甲', branch: '三民高中', course: '家教1VS1', date,
+    total: 6, used: 1, remaining: 5, light: '綠', status: '可匯入', reason: '', issues: [],
+    raw: {
+      '交易編號': invoice ? 'TX-SHARED' : `TX-${id}`, '購買日': date, '電話': '0900000009',
+      '發票號碼': invoice || `ZZ1000000${id.replace(/\D/g, '')}`, '發票號碼檢核': '有效',
+      '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': invoice ? 'TS-SHARED' : `TS${id}`,
+    },
+    match: { result: matchResult, enrollment_id: matchResult === 'MATCHED' ? `ORD-${id}` : null, candidates: [] },
+  });
+  const rows = [
+    pkg('u1', '2026-09-04', null, 'NONE'),
+    pkg('u2', '2026-09-03', null, 'NONE'),
+    pkg('u3', '2026-09-02', null, 'NONE'),
+    pkg('u4', '2026-09-01', null, 'NONE'),
+    pkg('g1', '2026-08-01', 'ZZ00000099', 'NONE'),
+    pkg('g2', '2026-08-01', 'ZZ00000099', 'MATCHED'),
+  ];
+  const pageOf = (id) => {
+    for (let page = 1; page <= 3; page++) {
+      const r = queryPackages(rows, { page });
+      if (r.items.some((i) => i.id === id)) return { page, r };
+    }
+    return null;
+  };
+  const a = pageOf('g1');
+  const b = pageOf('g2');
+  assert.ok(a && b, '兩個成員都要出現');
+  assert.equal(a.page, b.page, '同發票成員不得拆到不同頁');
+  assert.deepEqual(a.r.sections.map((s) => s.key), ['other', 'transferred']);
+  const first = queryPackages(rows, { page: 1 });
+  assert.equal(first.pageStart, 1);
+  assert.equal(first.pageEnd, first.items.length);
+  assert.equal(a.r.pageStart, a.page === 1 ? 1 : first.items.length + 1);
+});
+
+test('同發票群組有黃燈成員時，綠燈未轉入成員也歸到有問題訂單區', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const shared = {
+    '交易編號': 'TX-SHARED', '購買日': '2026-08-01', '電話': '0900000008', '發票號碼': 'ZZ00000088',
+    '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': 'TS-SHARED',
+  };
+  const rows = ['y1', 'y2'].map((id, i) => ({
+    id, oldId: String(2000 + i), student: `測試學員${id}`, parent: '', phone: '0900000008', studentId: `TS${id}`,
+    coach: '教練甲', branch: '三民高中', course: '家教1VS1', date: '2026-08-01', total: 6, used: 1, remaining: 5,
+    light: i === 0 ? '黃' : '綠', status: '可匯入', reason: i === 0 ? '教練非在職' : '', issues: [],
+    raw: { ...shared }, match: { result: 'NONE', enrollment_id: null, candidates: [] },
+  }));
+  const r = queryPackages(rows, {});
+  assert.deepEqual(r.sections.map((s) => s.key), ['issues']);
+  assert.deepEqual(r.sections[0].groups[0].items.map((i) => i.id).sort(), ['y1', 'y2']);
+});
+
+test('訂單快照分頁中途被更新的訂單只保留最新一版', () => {
+  const { latestOrdersById } = require('../server/services/legacyLookupMatch');
+  const pages = [
+    { enrollment_id: 'A', status: 'active', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' },
+    { enrollment_id: 'B', status: 'active', invoice_number: 'ZZ00000002', parent_phone_last4: '0002' },
+    { enrollment_id: 'C', status: 'active', invoice_number: 'ZZ00000003', parent_phone_last4: '0003' },
+    { enrollment_id: 'A', status: 'refunded', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' },
+  ];
+  const orders = latestOrdersById(pages);
+  assert.deepEqual(orders.map((o) => o.enrollment_id).sort(), ['A', 'B', 'C']);
+  assert.equal(orders.find((o) => o.enrollment_id === 'A').status, 'refunded');
+  const packages = [{ seq: '1', invoices: ['ZZ00000001'], phone_last4: '0001', checked: true }];
+  assert.equal(matchPackages(packages, orders)[0].result, 'CHECKED_MISSING');
+});
+
+test('背景刷新換到別包時要重設表單，同一包才保留未存編輯', async () => {
+  const { shouldResetForm } = await import('../client/admin/src/pages/legacyLookup/constants.js');
+  assert.equal(shouldResetForm({ preserveForm: false, formOwnerId: 'A', responseId: 'A' }), true);
+  assert.equal(shouldResetForm({ preserveForm: true, formOwnerId: 'A', responseId: 'A' }), false);
+  assert.equal(shouldResetForm({ preserveForm: true, formOwnerId: 'A', responseId: 'B' }), true);
+  assert.equal(shouldResetForm({ preserveForm: true, formOwnerId: null, responseId: 'B' }), true);
+});

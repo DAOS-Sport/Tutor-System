@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { http } from '../../api/client';
 import {
   LOOKUP_GUIDE_SECTIONS,
   MANUAL_SLIDES,
@@ -368,6 +369,7 @@ export function ManualViewerModal({ open, onClose, manualPdfAvailable }) {
   const [resumedPage, setResumedPage] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [downloadState, setDownloadState] = useState('idle'); // idle | loading | error
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -414,6 +416,26 @@ export function ManualViewerModal({ open, onClose, manualPdfAvailable }) {
     }
   }
 
+  // /manual-pdf 掛在 requireAdminAuth 後面，只認 Authorization header；
+  // 一般 <a href> 不會帶 token，所以經 http（自動掛 Bearer）取 blob 再交給瀏覽器存檔。
+  async function handleDownload() {
+    setDownloadState('loading');
+    try {
+      const r = await http.get('/legacy-lookup/manual-pdf', { responseType: 'blob', timeout: 60000 });
+      const url = URL.createObjectURL(r.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'legacy-transfer-manual.pdf';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setDownloadState('idle');
+    } catch {
+      setDownloadState('error');
+    }
+  }
+
   function handleWheel(e) {
     if (!e.ctrlKey) return;
     e.preventDefault();
@@ -448,15 +470,16 @@ export function ManualViewerModal({ open, onClose, manualPdfAvailable }) {
               ⛶
             </button>
             {manualPdfAvailable ? (
-              <a
-                href="/api/admin/legacy-lookup/manual-pdf"
-                download="legacy-transfer-manual.pdf"
-                title="下載原版 PDF"
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={downloadState === 'loading'}
+                title={downloadState === 'error' ? '下載失敗，請稍後再試' : '下載原版 PDF'}
                 aria-label="下載"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-sm text-white hover:bg-white/25"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-sm text-white hover:bg-white/25 disabled:opacity-50"
               >
-                ↓
-              </a>
+                {downloadState === 'loading' ? '…' : downloadState === 'error' ? '!' : '↓'}
+              </button>
             ) : (
               <button
                 type="button"

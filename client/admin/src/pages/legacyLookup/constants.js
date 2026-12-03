@@ -204,6 +204,11 @@ export function sortLessonRecords(records) {
   });
 }
 
+// 明細回應抵達時：只有回應的包正是表單所屬的包，才保留櫃台未存的編輯；否則用回應重設表單。
+export function shouldResetForm({ preserveForm, formOwnerId, responseId }) {
+  return !preserveForm || formOwnerId !== responseId;
+}
+
 export function buildPageNumbers(page, totalPages) {
   if (totalPages <= 1) return [1];
   const set = new Set([1, totalPages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= totalPages));

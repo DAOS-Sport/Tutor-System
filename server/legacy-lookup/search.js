@@ -285,29 +285,39 @@ function queryPackages(allRows, filters = {}) {
     orderedUnits.push(...groupObjects);
   }
 
-  // 分頁：每頁目標 5 筆，且一個同發票群組絕不拆跨兩頁
+  // 分頁：每頁目標 5 筆，以完整同發票群組為單位（成員可分屬不同分區），一組絕不拆跨兩頁。
+  // 群組排在它最前面那個分區的位置；頁內再依分區順序排回。
+  const invoiceUnits = new Map();
+  orderedUnits.forEach((unit, order) => {
+    if (!invoiceUnits.has(unit.groupKey)) invoiceUnits.set(unit.groupKey, { units: [], size: 0 });
+    const group = invoiceUnits.get(unit.groupKey);
+    group.units.push({ unit, order });
+    group.size += unit.items.length;
+  });
   const pagedUnits = [];
   let currentPage = [];
   let currentCount = 0;
-  for (const unit of orderedUnits) {
-    if (currentPage.length > 0 && currentCount + unit.items.length > pageSize) {
+  for (const group of invoiceUnits.values()) {
+    if (currentPage.length > 0 && currentCount + group.size > pageSize) {
       pagedUnits.push(currentPage);
       currentPage = [];
       currentCount = 0;
     }
-    currentPage.push(unit);
-    currentCount += unit.items.length;
+    currentPage.push(...group.units);
+    currentCount += group.size;
   }
   if (currentPage.length > 0) pagedUnits.push(currentPage);
 
   const totalPages = Math.max(1, pagedUnits.length);
   const requestedPage = Math.max(1, Number.parseInt(filters.page, 10) || 1);
   const page = Math.min(requestedPage, totalPages);
-  const unitsOnPage = pagedUnits[page - 1] || [];
+  const unitsOnPage = (pagedUnits[page - 1] || [])
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => entry.unit);
 
   let offset = 0;
   for (let i = 0; i < page - 1; i++) {
-    for (const u of pagedUnits[i]) offset += u.items.length;
+    for (const entry of pagedUnits[i]) offset += entry.unit.items.length;
   }
 
   // 依本頁出現的分區重組 sections 陣列
@@ -364,7 +374,7 @@ function queryPackages(allRows, filters = {}) {
   return {
     total: displayRows.length,
     matchedTotal: matchedRows.length,
-    totalGroups: orderedUnits.length,
+    totalGroups: invoiceUnits.size,
     page,
     pages: totalPages,
     pageStart: items.length ? offset + 1 : 0,
