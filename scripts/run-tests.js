@@ -198,6 +198,7 @@ const UNIT = [
   'tests/favicon_size_test.js',
   'tests/coach_card_group_total_test.js',
   'tests/coach_teaching_items_test.js',
+  'tests/coach_filter_test.js',
   'tests/ragic_webhook_secret_test.js',
   'tests/period_provisioning_test.js',
   'tests/with_transaction_test.js',
