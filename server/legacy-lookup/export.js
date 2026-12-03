@@ -9,6 +9,17 @@ function isClosedByCoach(course) {
   return Boolean(course?.closedByCoach) || String(course?.status || '').trim() === CLOSED_BY_COACH_STATUS;
 }
 
+// 教練回報結案的包剩餘固定為 0，櫃台覆寫值也不生效。
+function effectiveRemaining(data, overrides = {}) {
+  if (isClosedByCoach(data) || isClosedByCoach(overrides)) return 0;
+  return Object.hasOwn(overrides, 'remaining') ? overrides.remaining : data.remaining;
+}
+
+function closedRemainingEditError(item, changes) {
+  if (!isClosedByCoach(item) || !Object.hasOwn(changes, 'remaining') || Number(changes.remaining) === 0) return null;
+  return '教練回報結案的課程包剩餘固定為 0';
+}
+
 function normalizeCourse(course) {
   if (!isClosedByCoach(course)) return course;
   if (
@@ -233,6 +244,8 @@ function packageData(course) {
 module.exports = {
   CLOSED_BY_COACH_STATUS,
   isClosedByCoach,
+  effectiveRemaining,
+  closedRemainingEditError,
   normalizeCourse,
   readExport,
   readSettlementExport,

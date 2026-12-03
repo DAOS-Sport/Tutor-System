@@ -15,9 +15,13 @@ async function guardNotMainDatabase(db) {
 
 async function upsertCourse(db, c, { mergeExistingData = false } = {}) {
   const dataExpr = mergeExistingData ? 'lookup_packages.data || EXCLUDED.data' : 'EXCLUDED.data';
+  // 結案補充檔沒帶館別欄位時，資料合併會保留原館別，範圍也要跟著保留
+  const scopeExpr = mergeExistingData
+    ? 'COALESCE(EXCLUDED.scope_branch, lookup_packages.scope_branch)'
+    : 'EXCLUDED.scope_branch';
   await db.query(
     `INSERT INTO lookup_packages(id, data, scope_branch, active) VALUES ($1, $2::jsonb, $3, true)
-      ON CONFLICT(id) DO UPDATE SET data = ${dataExpr}, scope_branch = EXCLUDED.scope_branch, active = true`,
+      ON CONFLICT(id) DO UPDATE SET data = ${dataExpr}, scope_branch = ${scopeExpr}, active = true`,
     [c.id, JSON.stringify(packageData(c)), scopeBranch(c)]
   );
   if (!mergeExistingData || c.records.length > 0) {

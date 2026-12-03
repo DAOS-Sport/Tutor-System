@@ -195,7 +195,8 @@ function evaluateInvoiceGroup(members) {
         m.light === '綠' &&
         !isClosedByCoach(m) &&
         !String(m.importResult || m.raw?.['匯入結果'] || '').trim() &&
-        m.match?.result !== 'MATCHED'
+        // 新系統已找到（或疑似找到）訂單時不提示整組建檔，避免重複建單
+        (m.match?.result || 'NONE') === 'NONE'
     );
     if (allReady) {
       statusCode = 'CONSISTENT_READY';

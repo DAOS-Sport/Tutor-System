@@ -52,7 +52,10 @@ function loadExpected(file, settlementPath) {
     const byId = new Map(merged.map((r, i) => [r.id, i]));
     for (const sp of sPkgs) {
       const recs = Array.isArray(sp.records) && sp.records.length ? sp.records : (lessonsByPkg.get(String(sp.id)) || []);
-      const normalized = { ...sp, closedByCoach: true, status: '不轉（教練回報結案）', light: '紅', remaining: 0, records: recs };
+      const sync = sp.sync && typeof sp.sync.checked === 'boolean'
+        ? sp.sync
+        : { checked: false, checked_at: null, checked_by: null, checked_by_label: null };
+      const normalized = { ...sp, closedByCoach: true, status: '不轉（教練回報結案）', light: '紅', remaining: 0, records: recs, sync };
       const idx = byId.get(sp.id);
       if (idx === undefined) {
         merged.push(normalized);

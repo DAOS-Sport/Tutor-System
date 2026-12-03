@@ -8,7 +8,12 @@ const { pool: mainPool } = require('../../models/db');
 const { listOrders, decodeCursor } = require('../../services/yazhengSync');
 const { packageFromSheetRow, matchPackages, latestOrdersById } = require('../../services/legacyLookupMatch');
 const { legacyPool } = require('../../legacy-lookup/db');
-const { CLOSED_BY_COACH_STATUS, isClosedByCoach } = require('../../legacy-lookup/export');
+const {
+  CLOSED_BY_COACH_STATUS,
+  isClosedByCoach,
+  effectiveRemaining,
+  closedRemainingEditError,
+} = require('../../legacy-lookup/export');
 const {
   invoiceKey,
   invoiceDisplayMeta,
@@ -85,8 +90,8 @@ async function loadPackagesWithMeta(req) {
       merged.closedByCoach = true;
       merged.status = CLOSED_BY_COACH_STATUS;
       merged.light = '紅';
-      if (!Object.hasOwn(overrides, 'remaining')) merged.remaining = 0;
     }
+    merged.remaining = effectiveRemaining(p.data, overrides);
     return merged;
   });
 
@@ -349,6 +354,8 @@ router.patch('/:id', wrap(async (req, res) => {
       return res.status(400).json({ error: '欄位格式錯誤' });
     }
   }
+  const closedError = closedRemainingEditError(item, changes);
+  if (closedError) return res.status(400).json({ error: closedError });
   const db = await req.legacyDb.connect();
   try {
     await db.query('BEGIN');

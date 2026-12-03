@@ -284,3 +284,34 @@ test('背景刷新換到別包時要重設表單，同一包才保留未存編�
   assert.equal(shouldResetForm({ preserveForm: true, formOwnerId: 'A', responseId: 'B' }), true);
   assert.equal(shouldResetForm({ preserveForm: true, formOwnerId: null, responseId: 'B' }), true);
 });
+
+test('同發票群組已有新系統訂單（未核對、部分、歧義）時不得提示整組建檔', () => {
+  const { evaluateInvoiceGroup } = require('../server/legacy-lookup/invoiceReview');
+  const member = (id, result) => ({
+    id, oldId: id, student: '測試學員', studentId: 'TS0001', parent: '', phone: '0900000001',
+    date: '2026-05-01', light: '綠', status: '可匯入', issues: [],
+    raw: {
+      '發票號碼': 'ZZ00000001', '交易編號': 'TX-1', '購買日': '2026-05-01', '電話': '0900000001',
+      '雅正帳號': 'TS0001', '新系統家長姓名': '', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）',
+    },
+    match: { result },
+  });
+  assert.equal(evaluateInvoiceGroup([member('1', 'NONE'), member('2', 'NONE')]).statusCode, 'CONSISTENT_READY');
+  for (const result of ['UNCHECKED_FOUND', 'PARTIAL', 'AMBIGUOUS', 'CHECKED_MISSING']) {
+    const ev = evaluateInvoiceGroup([member('1', result), member('2', result)]);
+    assert.equal(ev.statusCode, 'CONSISTENT_PENDING', result);
+  }
+});
+
+test('教練回報結案的課程包剩餘固定為 0：覆寫值不生效，櫃台改成大於 0 會被拒絕', () => {
+  const { closedRemainingEditError, effectiveRemaining } = require('../server/legacy-lookup/export');
+  const closed = { closedByCoach: true, status: '不轉（教練回報結案）', remaining: 0 };
+  const open = { status: '可匯入', remaining: 4 };
+  assert.equal(effectiveRemaining(closed, { remaining: 3 }), 0);
+  assert.equal(effectiveRemaining(open, { remaining: 3 }), 3);
+  assert.equal(effectiveRemaining(open, {}), 4);
+  assert.match(closedRemainingEditError(closed, { remaining: 3 }), /剩餘固定為 0/);
+  assert.equal(closedRemainingEditError(closed, { remaining: 0 }), null);
+  assert.equal(closedRemainingEditError(closed, { notes: '測試' }), null);
+  assert.equal(closedRemainingEditError(open, { remaining: 3 }), null);
+});
