@@ -105,3 +105,103 @@ test('發票全形、空白與分隔符正規化後才能與新系統訂單比�
   const orders = [{ enrollment_id: 'test-order', status: 'active', invoice_number: 'ZZ00000001', parent_phone_last4: '0001' }];
   assert.equal(matchPackages(packages, orders)[0].result, 'UNCHECKED_FOUND');
 });
+
+test('結構化 5 欄位查詢、排序、動態燈號／同步筆數與不拆同發票群組', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const rows = [
+    {
+      id: 'p1', oldId: '1001', student: '測試學員甲', parent: '測試家長甲', phone: '0900-000-001',
+      studentId: 'TS0001', coach: '教練甲', branch: '三民高中', course: '家教1VS1', date: '2026-05-01',
+      total: 6, used: 2, remaining: 4, light: '綠', status: '可匯入', reason: '', issues: [],
+      raw: { '交易編號': 'TX-001', '發票號碼': 'ZZ00000001', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': 'TS0001' },
+      match: { result: 'NONE', enrollment_id: null, candidates: [] },
+    },
+    {
+      id: 'p2', oldId: '1002', student: '測試學員乙', parent: '測試家長乙', phone: '0900000002',
+      studentId: 'TS0002', coach: '教練乙', branch: '新北高中', course: '家教1VS2', date: '2026-06-01',
+      total: 6, used: 4, remaining: 2, light: '黃', status: '待處理（非在職教練）', reason: '教練非在職', issues: ['教練非在職'],
+      raw: { '交易編號': 'TX-002', '發票號碼': 'ZZ00000002', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': 'TS0002' },
+      match: { result: 'UNCHECKED_FOUND', enrollment_id: 'ORD-2', candidates: [] },
+    },
+    {
+      id: 'p3', oldId: '1003', student: '測試學員丙', parent: '測試家長丙', phone: '0900000003',
+      studentId: 'TS0003', coach: '教練甲', branch: '三民高中', course: '家教1VS1', date: '2026-04-01',
+      total: 6, used: 3, remaining: 3, light: '綠', status: '可匯入', reason: '', issues: [],
+      raw: { '交易編號': 'TX-003', '發票號碼': 'ZZ00000003', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': 'TS0003' },
+      match: { result: 'MATCHED', enrollment_id: 'ORD-3', candidates: [] },
+    },
+    {
+      id: 'p4', oldId: '1004', student: '測試學員丁', parent: '測試家長丁', phone: '0900000004',
+      studentId: 'TS0004', coach: '教練丙', branch: '三重商工', course: '家教1VS1', date: '2026-07-01',
+      total: 6, used: 5, remaining: 0, light: '紅', status: '不轉（教練回報結案）', closedByCoach: true,
+      reason: '已上完・教練丙 10/28 回報', issues: [],
+      raw: { '交易編號': 'TX-004', '發票號碼': 'ZZ00000004', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '雅正帳號': 'TS0004' },
+      match: { result: 'MATCHED', enrollment_id: 'ORD-4', candidates: [] },
+    },
+  ];
+
+  // 全量：分區依序為 有問題訂單（p4 + p2）→ 資料無待核對提示（p1）→ 已轉入（p3）；教練結案即使 MATCHED 也不進已轉入區
+  const all = queryPackages(rows, {});
+  assert.deepEqual(all.lightCounts, { all: 4, '綠': 2, '黃': 1, '紅': 1 });
+  assert.deepEqual(all.sections.map((s) => s.key), ['issues', 'other', 'transferred']);
+  assert.deepEqual(all.sections[0].groups.flatMap((g) => g.items.map((i) => i.id)), ['p4', 'p2']);
+  assert.deepEqual(all.sections[2].groups.flatMap((g) => g.items.map((i) => i.id)), ['p3']);
+
+  // 只看還有剩餘：排除教練回報結案（remaining = 0）
+  const rem = queryPackages(rows, { remaining: '1' });
+  assert.equal(rem.matchedTotal, 3);
+  assert.equal(rem.lightCounts['紅'], 0);
+
+  // NFKC + 去連字號與括號正規化查詢電話與姓名
+  const byPhone = queryPackages(rows, { phone: '（０９００）０００－００１' });
+  assert.deepEqual(byPhone.items.map((i) => i.id), ['p1']);
+  assert.equal(byPhone.sections[0].key, 'search_hit');
+
+  // 姓名命中標記 nameHit
+  const byName = queryPackages(rows, { name: '學員甲' });
+  assert.equal(byName.items[0].nameHit, true);
+
+  // 最早購買排序
+  const oldest = queryPackages(rows, { sort: 'oldest' });
+  assert.deepEqual(oldest.sections[0].groups.flatMap((g) => g.items.map((i) => i.id)), ['p2', 'p4']);
+});
+
+test('同發票 10 項一致性檢查涵蓋一致、衝突、資料不足與單筆狀態', () => {
+  const { evaluateInvoiceGroup } = require('../server/legacy-lookup/invoiceReview');
+  const base = (id, overrides = {}) => ({
+    id, oldId: id, student: '測試學員', studentId: 'TS0001', parent: '', phone: '0900000001',
+    date: '2026-05-01', light: '綠', status: '可匯入', issues: [],
+    raw: {
+      '發票號碼': 'ZZ00000001', '交易編號': 'TX-1', '購買日': '2026-05-01', '電話': '0900000001',
+      '雅正帳號': 'TS0001', '新系統家長姓名': '', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）',
+    },
+    match: { result: 'NONE' },
+    ...overrides,
+  });
+
+  const single = evaluateInvoiceGroup([base('1')]);
+  assert.equal(single.statusCode, 'SINGLE');
+  assert.equal(single.checks.length, 10);
+
+  const ready = evaluateInvoiceGroup([base('1'), base('2')]);
+  assert.equal(ready.statusCode, 'CONSISTENT_READY');
+  assert.equal(ready.statusLabel, '資料一致・須整組一次建檔');
+
+  const pending = evaluateInvoiceGroup([base('1', { light: '黃' }), base('2')]);
+  assert.equal(pending.statusCode, 'CONSISTENT_PENDING');
+  assert.equal(pending.statusLabel, '資料一致・建檔狀態待處理');
+
+  const conflict = evaluateInvoiceGroup([
+    base('1'),
+    base('2', { raw: { ...base('2').raw, '交易編號': 'TX-OTHER' } }),
+  ]);
+  assert.equal(conflict.statusCode, 'CONFLICT');
+  assert.equal(conflict.statusLabel, '資料衝突・停止合併');
+
+  const incomplete = evaluateInvoiceGroup([
+    base('1'),
+    base('2', { raw: { ...base('2').raw, '發票號碼檢核': '格式不對（舊系統原值）' } }),
+  ]);
+  assert.equal(incomplete.statusCode, 'INCOMPLETE');
+  assert.equal(incomplete.statusLabel, '資料不足・合併待確認');
+});

@@ -34,5 +34,7 @@ CREATE TABLE IF NOT EXISTS lookup_imports (
   digest text PRIMARY KEY,
   imported_at timestamptz NOT NULL DEFAULT now(),
   package_count integer NOT NULL,
-  record_count integer NOT NULL
+  record_count integer NOT NULL,
+  metadata jsonb
 );
+ALTER TABLE lookup_imports ADD COLUMN IF NOT EXISTS metadata jsonb;
