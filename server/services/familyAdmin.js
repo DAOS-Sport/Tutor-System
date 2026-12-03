@@ -15,9 +15,11 @@
  *   （familyScope 只認對得上的）；同一支 LINE 重綁就恢復，換一支 LINE 要櫃台再「加入」一次（＝重新綁定）。
  */
 const crypto = require('crypto');
-const { relationshipLabel, isRelationship, resolveDuplicate, ownerParentFor } = require('./familyRules');
+const { relationshipLabel, isRelationship, resolveDuplicate, ownerParentFor, nameMatches } = require('./familyRules');
 const { writeStudentAudit } = require('./studentAudit');
 const { normalizePhone } = require('./identityNormalizer');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
+const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 class FamilyError extends Error {
   constructor(code, message, status = 409) {
@@ -320,13 +322,36 @@ function courseLoadSql(alias) {
 
 async function studentCopy(c, studentId) {
   const r = await c.query(
-    `SELECT s.id, s.parent_id, s.name, s.is_active, (s.ragic_record_id IS NOT NULL) AS in_ragic,
+    `SELECT s.id, s.parent_id, s.name, s.id_number, s.is_active, (s.ragic_record_id IS NOT NULL) AS in_ragic,
             ${courseLoadSql('s')} AS periods
        FROM students s WHERE s.id = $1`,
     [studentId]
   );
   const row = r.rows[0];
-  return row ? { id: row.id, parentId: row.parent_id, name: row.name, active: row.is_active !== false, inRagic: row.in_ragic, periods: row.periods } : null;
+  return row ? { id: row.id, parentId: row.parent_id, name: row.name, idNumber: row.id_number, active: row.is_active !== false, inRagic: row.in_ragic, periods: row.periods } : null;
+}
+
+async function familyIdentityPairs(c, parentId, familyId) {
+  const match = studentIdNumberSql('mine.id_number');
+  const { rows } = await c.query(
+    `SELECT mine.id AS mine_id, other.id AS other_id, mine.id_number,
+            (mine.birth_date = other.birth_date) AS same_birth_date
+       FROM students mine
+       JOIN students other ON ${studentIdNumberSql('other.id_number')} = ${match}
+        AND other.parent_id <> mine.parent_id
+       JOIN family_members fm ON fm.parent_id = other.parent_id AND fm.family_id = $2 AND fm.status = 'active'
+      WHERE mine.parent_id = $1 AND COALESCE(mine.is_active, TRUE) AND COALESCE(other.is_active, TRUE)
+        AND ${match} <> ''
+      ORDER BY mine.id, other.id FOR UPDATE OF mine, other`,
+    [parentId, familyId]
+  );
+  // 一個號碼若在任一側命中多筆，整組交給櫃台核對。
+  const pairs = new Map();
+  for (const row of rows) {
+    const id = normalizeStudentIdNumber(row.id_number);
+    if (isValidStudentIdNumber(id)) pairs.set(id, pairs.has(id) ? null : row);
+  }
+  return [...pairs.values()].filter(Boolean);
 }
 
 // 依 §9 規則處理重複學員：停用那份 → 寫學員稽核；其他情況只記錄，交給櫃台
@@ -366,15 +391,15 @@ async function approveRequest(c, { requestId, actor, actorRole }) {
   }
 
   let duplicate = null;
-  if (req.duplicate_student_id) {
-    const dup = await studentCopy(c, req.duplicate_student_id);
-    if (dup && dup.active && dup.id !== target.id) {
-      duplicate = await applyDuplicateRule(c, { a: target, b: dup, familyId, actor, actorRole });
-    }
+  const others = [];
+  // 申請時的 duplicate_student_id 只是提示，核准以交易內重查的身分為準。
+  for (const pair of await familyIdentityPairs(c, req.applicant_parent_id, familyId)) {
+    const decision = await applyDuplicateRule(c, {
+      a: await studentCopy(c, pair.other_id), b: await studentCopy(c, pair.mine_id), familyId, actor, actorRole,
+    });
+    if (String(pair.other_id) === String(target.id)) duplicate = decision;
+    else others.push(decision);
   }
-  // 申請人名下「其他」跟家人重複的孩子也一起依 §9 處理（跟邀請加入一致；例：爸爸申請的是予澄，
-  // 他名下還有一份生日打錯的宇弘）。上面處理過的那份已經停用，這裡不會再算一次。
-  const others = await resolveNewMemberDuplicates(c, { parentId: req.applicant_parent_id, familyId, actor });
   await c.query(
     `UPDATE family_join_requests SET status = 'approved', reviewed_by = $2, reviewed_at = NOW() WHERE id = $1`,
     [requestId, actor]
@@ -408,6 +433,10 @@ async function applySuggestion(c, { studentAId, studentBId, memberRelationship, 
   const a = await studentCopy(c, studentAId);
   const b = await studentCopy(c, studentBId);
   if (!a || !b || a.parentId === b.parentId) throw new FamilyError('SUGGESTION_INVALID', '這兩筆資料不是兩個帳號的同一位孩子', 400);
+  const id = normalizeStudentIdNumber(a.idNumber);
+  if (!isValidStudentIdNumber(id) || id !== normalizeStudentIdNumber(b.idNumber)) {
+    throw new FamilyError('SUGGESTION_INVALID', '學員證號無法確認，請重新核對兩筆資料', 409);
+  }
   const ownerId = ownerParentId || ownerParentFor(a, b);
   if (!ownerId || ![a.parentId, b.parentId].includes(ownerId)) {
     throw new FamilyError('OWNER_REQUIRED', '無法自動判斷擁有者（兩份都在或都不在 Ragic），請指定擁有者', 400);
@@ -415,17 +444,25 @@ async function applySuggestion(c, { studentAId, studentBId, memberRelationship, 
   const memberId = ownerId === a.parentId ? b.parentId : a.parentId;
   const notices = [];
   const familyId = await familyIdForParent(c, ownerId, { actor, ownerRelationship });
+  await lockFamily(c, familyId);
   const memberMembership = await activeMembership(c, memberId, { lock: true });
   if (memberMembership && memberMembership.family_id !== familyId) {
     throw new FamilyError('ALREADY_IN_FAMILY', '另一位家長已經在別的家庭裡，請先移出');
+  }
+  const { rows } = await c.query(
+    `SELECT id, parent_id FROM students WHERE ${studentIdNumberSql('id_number')} = $1 AND COALESCE(is_active, TRUE)
+      ORDER BY id FOR UPDATE`, [id]
+  );
+  if (rows.length !== 2 || ![a, b].every((copy) => rows.some((row) => row.id === copy.id && row.parent_id === copy.parentId))) {
+    throw new FamilyError('SUGGESTION_INVALID', '學員證號無法唯一配對，請重新核對兩筆資料', 409);
   }
   if (!memberMembership || !(await isBoundMember(c, memberMembership))) {
     const added = await addMember(c, { familyId, parentId: memberId, relationship: memberRelationship, actor });
     notices.push(...added.notices);
   }
-  const duplicate = (a.active && b.active)
-    ? await applyDuplicateRule(c, { a, b, familyId, actor, actorRole })
-    : { action: 'none', reason: 'already_inactive' };
+  const duplicate = await applyDuplicateRule(c, {
+    a: await studentCopy(c, a.id), b: await studentCopy(c, b.id), familyId, actor, actorRole,
+  });
   return { result: { family_id: familyId, duplicate }, notices };
 }
 
@@ -483,21 +520,8 @@ async function claimPendingForParent(c, { parentId, phone }) {
   if (family.status !== 'active') return null;
   const me = await loadParent(c, parentId);
   if (!LINE_UID_RE.test(String(me.line_uid || ''))) return null;
-  const proof = await c.query(
-    `SELECT 1
-       FROM students mine
-       JOIN students other
-         ON UPPER(other.id_number) = UPPER(mine.id_number)
-        AND other.birth_date = mine.birth_date
-        AND other.parent_id <> mine.parent_id
-        AND COALESCE(other.is_active, TRUE)
-       JOIN family_members fm ON fm.parent_id = other.parent_id AND fm.family_id = $2 AND fm.status = 'active'
-      WHERE mine.parent_id = $1 AND COALESCE(mine.is_active, TRUE)
-        AND NULLIF(mine.id_number, '') IS NOT NULL AND mine.birth_date IS NOT NULL
-      LIMIT 1`,
-    [parentId, pending.family_id]
-  );
-  if (!proof.rowCount) return null;
+  const proof = await familyIdentityPairs(c, parentId, pending.family_id);
+  if (!proof.some((pair) => pair.same_birth_date)) return null;
   const added = await addMember(c, { familyId: pending.family_id, parentId, relationship: pending.relationship, actor });
   await c.query(
     `UPDATE family_pending_members SET claimed_parent_id = $2, claimed_at = NOW() WHERE id = $1`,
@@ -511,11 +535,26 @@ async function claimPendingForParent(c, { parentId, phone }) {
 // 新增學員時，身分證＋姓名都對得上別的帳號的孩子（擁有者 2026-09-23：「有打學生姓名跟身分證字號就好，就給過，
 // 不然他一直卡住」）→ 直接加入那位孩子所在的家庭；還沒有家庭就以孩子的家長為擁有者建立。
 // 不另建一份學員、不碰 Ragic；新成員名下重複的孩子依 §9 處理。
-async function linkByStudent(c, { parentId, studentId, actor }) {
+async function linkByStudent(c, { parentId, studentId, submitted, actor }) {
   const target = await studentCopy(c, studentId);
   if (!target || !target.active) throw new FamilyError('TARGET_GONE', '這位孩子的資料已停用，請聯絡櫃台', 409);
+  const id = normalizeStudentIdNumber(submitted?.id_number);
+  if (!isValidStudentIdNumber(id)) throw new FamilyError('STUDENT_IDENTITY_AMBIGUOUS', '學員證號無法確認，請聯絡櫃台', 409);
   // 建立家庭的通知是「櫃台已為您建立」，這裡不適用；對方會收到「某某已加入您的家庭」
   const familyId = await familyIdForParent(c, target.parentId, { actor });
+  await lockFamily(c, familyId);
+  const { rows } = await c.query(
+    `SELECT s.id, s.parent_id, s.name, fm.family_id
+       FROM students s
+       LEFT JOIN family_members fm ON fm.parent_id = s.parent_id AND fm.status = 'active'
+      WHERE ${studentIdNumberSql('s.id_number')} = $1 AND COALESCE(s.is_active, TRUE)
+      ORDER BY s.id FOR UPDATE OF s`, [id]
+  );
+  const matches = rows.filter((row) => nameMatches(row.name, submitted?.name));
+  if (!matches.some((row) => row.id === target.id && row.parent_id === target.parentId)
+    || matches.some((row) => row.family_id !== familyId)) {
+    throw new FamilyError('STUDENT_ID_DUPLICATED', '無法唯一確認學員所在的家庭', 409);
+  }
   const added = await addMember(c, { familyId, parentId, relationship: null, actor });
   const decisions = await resolveNewMemberDuplicates(c, { parentId, familyId, actor });
   await audit(c, familyId, 'member_linked_by_student', actor, parentId, { student_id: studentId, decisions });
@@ -523,17 +562,8 @@ async function linkByStudent(c, { parentId, studentId, actor }) {
 }
 
 async function resolveNewMemberDuplicates(c, { parentId, familyId, actor }) {
-  const dups = await c.query(
-    `SELECT mine.id AS mine_id, other.id AS other_id
-       FROM students mine
-       JOIN students other ON other.id_number = mine.id_number AND other.parent_id <> mine.parent_id
-       JOIN family_members fm ON fm.parent_id = other.parent_id AND fm.family_id = $2 AND fm.status = 'active'
-      WHERE mine.parent_id = $1 AND COALESCE(mine.is_active, TRUE) AND COALESCE(other.is_active, TRUE)
-        AND NULLIF(mine.id_number, '') IS NOT NULL`,
-    [parentId, familyId]
-  );
   const decisions = [];
-  for (const d of dups.rows) {
+  for (const d of await familyIdentityPairs(c, parentId, familyId)) {
     decisions.push(await applyDuplicateRule(c, {
       a: await studentCopy(c, d.other_id), b: await studentCopy(c, d.mine_id),
       familyId, actor, actorRole: 'system',

@@ -117,8 +117,8 @@ export default function GroupMemberFields({ value, onChange, maxStudents, error 
                   <input type="text" value={s.name} onChange={(e) => setNewAt(i, { name: e.target.value })}
                     placeholder="學生姓名（必填）" className={inputCls} />
                   <input type="text" value={s.id_number}
-                    onChange={(e) => setNewAt(i, { id_number: e.target.value.toUpperCase() })}
-                    placeholder="身分證字號（建議填，利於資料比對）" className={`${inputCls} uppercase`} />
+                    onChange={(e) => setNewAt(i, { id_number: e.target.value })}
+                    placeholder="身分證／居留證／護照號碼（建議填）" className={`${inputCls} uppercase`} />
                   <div className="flex gap-2">
                     <DateTimePicker value={s.birth_date} max={todayTaipeiYMD()}
                       onChange={(v) => setNewAt(i, { birth_date: v })}

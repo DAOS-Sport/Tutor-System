@@ -4,6 +4,7 @@
 // node scripts/plan-ragic-outbox-recovery.js --summary
 // node scripts/plan-ragic-outbox-recovery.js --job <uuid> [--job <uuid>]
 const crypto = require('node:crypto');
+const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
 
 function parseArgs(args) {
   const jobIds=[];
@@ -21,9 +22,10 @@ function parseArgs(args) {
 function studentProblems(students) {
   const seen=new Set();const problems=[];
   for(const [index,student] of students.entries()) {
-    const missing=['name','birth_date','gender','id_number'].filter(field=>!String(student?.[field] || '').trim());
-    const id=String(student?.id_number || '').trim().toUpperCase();
-    const invalidId=Boolean(id && !/^[A-Z]\d{9}$/.test(id));
+    const id=normalizeStudentIdNumber(student?.id_number);
+    const missing=['name','birth_date','gender'].filter(field=>!String(student?.[field] || '').trim());
+    if (!id) missing.push('id_number');
+    const invalidId=Boolean(id && !isValidStudentIdNumber(id));
     const duplicateIdentity=Boolean(id && seen.has(id));
     if(id)seen.add(id);
     if(missing.length || invalidId || duplicateIdentity) problems.push({ index,missing_fields:missing,invalid_id_format:invalidId,duplicate_identity:duplicateIdentity });

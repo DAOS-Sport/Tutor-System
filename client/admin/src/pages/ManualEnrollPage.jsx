@@ -556,7 +556,7 @@ export default function ManualEnrollPage() {
                             <Inp value={ns.name} onChange={(v) => setNs({ ...ns, name: v })} placeholder="學員姓名 *" />
                             <Sel value={ns.gender} onChange={(v) => setNs({ ...ns, gender: v })}><option value="">性別</option><option value="男">男</option><option value="女">女</option></Sel>
                             <Inp type="date" value={ns.birth_date} onChange={(v) => setNs({ ...ns, birth_date: v })} />
-                            <Inp value={ns.id_number} onChange={(v) => setNs({ ...ns, id_number: v })} placeholder="身分證字號" className="font-mono" />
+                            <Inp value={ns.id_number} onChange={(v) => setNs({ ...ns, id_number: v })} placeholder="身分證／居留證／護照號碼" className="font-mono" />
                             <button type="button" onClick={createStudent} className="col-span-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white hover:bg-indigo-700">新增至此家長</button>
                           </div>
                         )}

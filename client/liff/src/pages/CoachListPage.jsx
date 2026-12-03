@@ -11,7 +11,10 @@ import { useToast } from '../context/ToastContext';
 import { courseTypeLabel, formatTWD } from '../utils/format';
 import { hasCoursePricing } from '../../../shared/coursePricing';
 import { coachMatchesVenue } from '../utils/venues';
+import { filterCoaches, getTeachingItemOptions } from '../utils/coachFilters.mjs';
 import { useGuideDemo } from '../utils/guideDemo';
+
+const SELECT_CLASS = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 focus:border-brand-teal focus:outline-none';
 
 function guidePriceInfo(guide) {
   const data = guide?.bootData;
@@ -35,6 +38,7 @@ export default function CoachListPage() {
   const [detailCoach, setDetailCoach] = useState(null);   // 「看詳細介紹」開啟的教練
   const [loadError, setLoadError] = useState(null);
   const [levelFilter, setLevelFilter] = useState('all'); // 'all' | 'senior' | 'regular'
+  const [teachingItem, setTeachingItem] = useState('');
   const [nameQuery, setNameQuery] = useState('');
   const [pendingCoach, setPendingCoach] = useState(null);
 
@@ -94,25 +98,17 @@ export default function CoachListPage() {
     navigate(`/enroll?venue=${venueId}&courseType=${courseType}&coach=${c.id}${isTrial ? '&trial=1' : ''}`);
   }
 
-  const filteredCoaches = useMemo(() => {
+  const venueCoaches = useMemo(() => {
     if (!Array.isArray(coaches)) return [];
-    // Ragic 倍率是分類唯一真相：倍率不等於 1 即為資深教練。
-    const isSenior = (coach) => {
-      const multiplier = Number(coach.multiplier ?? coach.pricing_multiplier ?? 1);
-      return Number.isFinite(multiplier) && multiplier !== 1;
-    };
-    // 空白全部濾掉，避免家長誤打空格導致查無結果。
-    const normalizedQuery = nameQuery.replace(/\s+/g, '').toLocaleLowerCase('zh-TW');
+    return coaches.filter((coach) => coachMatchesVenue(coach, [venueId, venue?.id, venue?.name]));
+  }, [coaches, venueId, venue?.id, venue?.name]);
 
-    return coaches.filter((coach) => {
-      if (!coachMatchesVenue(coach, [venueId, venue?.id, venue?.name])) return false;
-      const senior = isSenior(coach);
-      if (levelFilter === 'senior' && !senior) return false;
-      if (levelFilter === 'regular' && senior) return false;
-      const normalizedName = String(coach.name || '').replace(/\s+/g, '').toLocaleLowerCase('zh-TW');
-      return !normalizedQuery || normalizedName.includes(normalizedQuery);
-    });
-  }, [coaches, levelFilter, nameQuery, venueId, venue?.id, venue?.name]);
+  const teachingItems = useMemo(() => getTeachingItemOptions(venueCoaches), [venueCoaches]);
+  const selectedItem = teachingItems.includes(teachingItem) ? teachingItem : '';
+  const filteredCoaches = useMemo(
+    () => filterCoaches(venueCoaches, { level: levelFilter, item: selectedItem, name: nameQuery }),
+    [venueCoaches, levelFilter, selectedItem, nameQuery],
+  );
 
   const realCoachCount = useMemo(
     () => filteredCoaches.filter((coach) => !coach.is_placeholder).length,
@@ -150,23 +146,38 @@ export default function CoachListPage() {
       </div>
 
       {coaches.length > 0 && (
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-          <select
-            aria-label="教練分類"
-            value={levelFilter}
-            onChange={(e) => setLevelFilter(e.currentTarget.value)}
-            className="shrink-0 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 focus:border-brand-teal focus:outline-none sm:w-32"
-          >
-            <option value="all">全部</option>
-            <option value="senior">資深教練</option>
-            <option value="regular">一般教練</option>
-          </select>
+        <div className="mb-3 grid grid-cols-2 gap-2">
+          <label className="text-xs text-gray-600">
+            教練分類
+            <select
+              aria-label="教練分類"
+              value={levelFilter}
+              onChange={(e) => setLevelFilter(e.currentTarget.value)}
+              className={SELECT_CLASS}
+            >
+              <option value="all">全部</option>
+              <option value="senior">資深教練</option>
+              <option value="regular">一般教練</option>
+            </select>
+          </label>
+          <label className="text-xs text-gray-600">
+            教學項目
+            <select
+              aria-label="教學項目"
+              value={selectedItem}
+              onChange={(e) => setTeachingItem(e.currentTarget.value)}
+              className={SELECT_CLASS}
+            >
+              <option value="">全部</option>
+              {teachingItems.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
           <input
             type="text"
             value={nameQuery}
             onChange={(e) => setNameQuery(e.target.value)}
             placeholder="搜尋教練姓名"
-            className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 placeholder:text-gray-400 focus:border-brand-teal focus:outline-none"
+            className="col-span-2 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 placeholder:text-gray-400 focus:border-brand-teal focus:outline-none"
           />
         </div>
       )}

@@ -104,7 +104,7 @@ export default function CustomerStudentsPage() {
       <span className={`rounded-full px-2 py-0.5 text-[11px] ${r.gender === '生理男' ? 'bg-blue-50 text-blue-600' : 'bg-pink-50 text-pink-600'}`}>{r.gender || '—'}</span>
     ) },
     { key: 'birth_date', label: '出生年月日', render: (r) => <span className="font-mono text-gray-600">{r.birth_date || '—'}</span> },
-    { key: 'id_number', label: '身分證字號', render: (r) => <span className="font-mono tracking-wider text-gray-700">{maskIdNumber(r.id_number, reveal)}</span> },
+    { key: 'id_number', label: '身分證／居留證／護照號碼', render: (r) => <span className="font-mono tracking-wider text-gray-700">{maskIdNumber(r.id_number, reveal)}</span> },
     { key: 'blood_type', label: '血型', render: (r) => <span className="font-mono text-gray-700">{maskBloodType(r.blood_type, reveal)}</span> },
     { key: 'parent', label: '關聯家長', render: (r) => (
       r.parent_name ? (

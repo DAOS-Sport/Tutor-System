@@ -77,12 +77,13 @@ test('sync error sanitization includes malformed identity numbers', () => {
 
 test('student validation names missing fields and rejects malformed IDs before writing', async () => {
   const code = service('ragic').match(/function validateNewSourceStudent\([\s\S]*?\n\}/)[0] + '\n' + service('ragic').match(/async function syncParentStudentsStrict\([\s\S]*?\n\}/)[0];
-  const ctx = { FIELD: { Z01: { PHONE: 'phone', LINE_UID: 'uid' } }, getParentRecordByRagicId: async () => ({ phone: '0900215261' }), parseZ01Students: () => [] };
+  const studentIdNumber = require('../../client/shared/studentIdNumber.cjs');
+  const ctx = { ...studentIdNumber, FIELD: { Z01: { PHONE: 'phone', LINE_UID: 'uid' } }, getParentRecordByRagicId: async () => ({ phone: '0900215261' }), parseZ01Students: () => [] };
   vm.createContext(ctx); vm.runInContext(code, ctx);
   const input = { parent: { phone: '0900215261' }, ragicRecordId: '1', students: [{ name: 'child', birth_date: '', gender: '男', id_number: 'A123456789' }] };
   await assert.rejects(ctx.syncParentStudentsStrict(input), /請補齊學員：生日$/);
-  input.students[0].birth_date = '2010-01-01'; input.students[0].id_number = 'A12345678901';
-  await assert.rejects(ctx.syncParentStudentsStrict(input), /身分證字號格式錯誤/);
+  input.students[0].birth_date = '2010-01-01'; input.students[0].id_number = 'TEST-PASSPORT-0000001';
+  await assert.rejects(ctx.syncParentStudentsStrict(input), { code: 'RAGIC_VALIDATION_ERROR', message: studentIdNumber.STUDENT_ID_FORMAT_ERROR });
 });
 
 test('canonical family import copies source identity as data, never uses it to transfer or merge', async () => {

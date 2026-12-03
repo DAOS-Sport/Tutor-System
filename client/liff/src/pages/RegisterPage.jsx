@@ -15,7 +15,8 @@ import { venuesApi } from '../api/venues';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { takeAfterAuth } from '../utils/afterAuth';
-import { isValidTWPhone, isValidTWId } from '../utils/format';
+import { isValidTWPhone } from '../utils/format';
+import studentIdNumber from '@student-id-number';
 import { cleanVenueList } from '../utils/venues';
 import { USE_MOCK } from '../api/client';
 import ReportIssueButton from '../components/ReportIssueButton';
@@ -53,9 +54,10 @@ function registerErrorMessage(err) {
     GENDER_REQUIRED:          '請選擇家長性別。',
     VENUE_REQUIRED:           '請選擇館別。',
     VENUE_NOT_FOUND:          '館別不存在，請重新選擇。',
-    ID_NUMBER_INVALID:        '學員身分證字號格式錯誤（如 A132702114）。',
+    ID_NUMBER_INVALID:        data.error || '學員證號格式有誤，請核對身分證、居留證或護照號碼。',
+    STUDENT_ID_NUMBER_INVALID: data.error || '學員證號格式有誤，請核對身分證、居留證或護照號碼。',
     // —— 重複 / 衝突 ——
-    STUDENT_ID_NUMBER_EXISTS: '此學員身分證字號已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服。',
+    STUDENT_ID_NUMBER_EXISTS: '此證號已被系統內其他學員使用，請確認是否填錯；若確為本人請聯絡客服。',
     LINE_ALREADY_REGISTERED:  '此 LINE 帳號已註冊過，請直接從 LINE 開啟連結登入。',
     LINE_ALREADY_BOUND_TO_OTHER_PHONE: '此 LINE 帳號已綁定其他手機，請改用原手機登入或聯絡客服。',
     PHONE_ALREADY_BOUND_TO_OTHER_LINE: '此手機已綁定其他 LINE 帳號，請聯絡客服協助處理。',
@@ -85,7 +87,7 @@ function registerErrorMessage(err) {
     RAGIC_REFRESH_STUDENTS_INCOMPLETE: '學員資料同步尚未完成，請稍後再試。',
     LOCAL_STUDENT_REFRESH_FAILED: '本地學員資料同步尚未完成，請稍後再試。',
     STUDENT_NAME_REQUIRED:     '請填寫每位學員姓名。',
-    STUDENT_ID_REQUIRED:       '請填寫每位學員身分證字號。',
+    STUDENT_ID_REQUIRED:       '請填寫每位學員的身分證／居留證／護照號碼。',
     STUDENT_BIRTH_DATE_REQUIRED: '請填寫每位學員出生年月日。',
     STUDENT_BIRTH_DATE_INVALID: '學員出生年月日格式錯誤。',
     STUDENT_GENDER_REQUIRED:   '請選擇每位學員性別。',
@@ -96,7 +98,7 @@ function registerErrorMessage(err) {
     RATE_LIMITED:             '嘗試次數過多，請稍後再試。',
     CLAIM_COOLDOWN:           '學員資料核對錯誤次數過多，請 30 分鐘後再試，或洽櫃台 / LINE 客服協助。',
     CLAIM_TOO_MANY_STUDENTS:  '一次最多填 3 位學員，其他學員請登入後再新增。',
-    CLAIM_VERIFICATION_FAILED:'學員資料與登記資料不符：請確認學員姓名與身分證字號後再試；仍無法通過請洽櫃台 / LINE 客服。',
+    CLAIM_VERIFICATION_FAILED:'學員資料與登記資料不符：請確認學員姓名與證號後再試；仍無法通過請洽櫃台 / LINE 客服。',
     // —— 前端自設 ——
     REGISTER_NO_STATUS:       '註冊未完成（伺服器未回傳成功狀態），請稍後再試。',
     DEMO_REGISTER_FAILED:     'Demo 測試註冊失敗，請稍後再試。',
@@ -226,7 +228,7 @@ export default function RegisterPage() {
     add('gender', '家長性別', validationErrors?.gender);
     (validationErrors?.students || []).forEach((studentErrors, index) => {
       add(`students.${index}.name`, `學員 ${index + 1}－姓名`, studentErrors?.name);
-      add(`students.${index}.id_number`, `學員 ${index + 1}－身分證字號`, studentErrors?.id_number);
+      add(`students.${index}.id_number`, `學員 ${index + 1}－身分證／居留證／護照號碼`, studentErrors?.id_number);
       add(`students.${index}.birth_date`, `學員 ${index + 1}－出生年月日`, studentErrors?.birth_date);
       add(`students.${index}.gender`, `學員 ${index + 1}－性別`, studentErrors?.gender);
       add(`students.${index}.blood_type`, `學員 ${index + 1}－血型`, studentErrors?.blood_type);
@@ -282,7 +284,7 @@ export default function RegisterPage() {
     };
     const cleanStudents = (Array.isArray(data.students) ? data.students : []).map((s) => ({
       name: (s.name || '').trim(),
-      id_number: (s.id_number || '').toUpperCase(),
+      id_number: s.id_number || '',
       birth_date: s.birth_date || '',
       gender: s.gender || '',
       blood_type: s.blood_type || '',
@@ -557,7 +559,7 @@ export default function RegisterPage() {
                 </button>
               </div>
               <p className="text-[11px] leading-4 text-gray-400">
-                學員資料皆為必填；身分證字號將用於銜接您先前的上課資料，請務必正確填寫。
+                學員資料皆為必填；證號將用於銜接您先前的上課資料，請務必正確填寫。
               </p>
 
               <div className="space-y-3">
@@ -580,11 +582,11 @@ export default function RegisterPage() {
                           {...register(`students.${idx}.name`, { required: '請填寫學員姓名' })}
                           className={fieldCls(!!errors.students?.[idx]?.name)} />
                       </Field>
-                      <Field label="身分證字號" required error={errors.students?.[idx]?.id_number?.message}>
-                        <input placeholder="A132702114"
+                      <Field label="身分證／居留證／護照號碼" required error={errors.students?.[idx]?.id_number?.message}>
+                        <input placeholder="請輸入證號"
                           {...register(`students.${idx}.id_number`, {
-                            required: '請填寫身分證字號',
-                            validate: (v) => isValidTWId(v) || '身分證格式錯誤（如 A132702114）',
+                            required: '請填寫身分證／居留證／護照號碼',
+                            validate: (value) => studentIdNumber.isValidStudentIdNumber(studentIdNumber.normalizeStudentIdNumber(value)) || studentIdNumber.STUDENT_ID_FORMAT_ERROR,
                           })} className={`${fieldCls(!!errors.students?.[idx]?.id_number)} uppercase`} />
                       </Field>
                       <div className="grid grid-cols-2 gap-2">

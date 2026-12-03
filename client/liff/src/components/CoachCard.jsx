@@ -2,6 +2,17 @@ import React from 'react';
 import { formatTWD } from '../utils/format';
 import { hasCoursePricing, resolvePricingMultiplier, resolveCurrentUnitPrice, resolveTrialUnitPrice } from '../../../shared/coursePricing';
 
+const CHIP = 'rounded-md bg-brand-teal/10 px-1.5 py-0.5 text-[11px] font-medium text-brand-teal';
+
+// Ragic H01 教學項目 → 圖示；沒列在這裡的項目只顯示文字。
+const TEACHING_ITEM_ICONS = new Map([
+  ['游泳', '🏊'],
+  ['羽球', '🏸'],
+  ['網球', '🎾'],
+  ['籃球', '🏀'],
+  ['伸展瑜伽', '🧘'],
+]);
+
 // 1對N 個人報名一次要選滿 N 位（min=max=組別），結帳金額＝單價 × N，所以卡片顯示這個最終金額。
 // 小卡與詳細介紹共用這一支，兩邊才不會各算各的。
 export function coachCardPrice({ coach, basePrice, tierPrices = null, isTrial = false, trialPrice = null, sessionsPerPeriod = null, seats = 1 }) {
@@ -100,13 +111,22 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
             )}
           </div>
 
+          {/* 一行並排不換行：窄螢幕放不下時裁掉尾端，不把卡片撐高或擠壞 */}
+          {!isPlaceholder && coach.teaching_items?.length > 0 && (
+            <div className="mt-1 flex gap-1 overflow-hidden">
+              {coach.teaching_items.map((item) => (
+                <span key={item} className={`${CHIP} inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap`}>
+                  {item}
+                  {TEACHING_ITEM_ICONS.has(item) && <span aria-hidden="true">{TEACHING_ITEM_ICONS.get(item)}</span>}
+                </span>
+              ))}
+            </div>
+          )}
+
           {!isPlaceholder && coach.tags?.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {coach.tags.map((t) => (
-                <span
-                  key={t}
-                  className="rounded-md bg-brand-teal/10 px-1.5 py-0.5 text-[11px] font-medium text-brand-teal"
-                >
+                <span key={t} className={CHIP}>
                   {t}
                 </span>
               ))}

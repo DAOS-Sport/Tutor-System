@@ -18,6 +18,7 @@
  *   2026-11-03 擁有者同意（「本次操作建檔歷程（暫存累計）」改成「建檔記錄」，每個帳號建過的單都要列出來）：
  *              頁面底部的暫存清單換成 components/ManualEnrollRecords.jsx（從資料庫列出登入帳號建的單），
  *              移除只存在畫面上的暫存陣列與其 CSV 匯出。只改頁面；路由（凍結區）不動，路由指紋不變。
+ *   主人 2026-12-03 Orca item 109 e3319 同意，只改證號提示文字。
  */
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +27,7 @@ const assert = require('assert');
 
 const ROOT = path.join(__dirname, '..');
 const EXPECTED_ROUTE = '3b59adad7aa32bedd61323be260cc9905a7a6ec72f4be5ae275bb3e2821bbbf6';
-const EXPECTED_PAGE = 'd693c26a31484902ad0c0c17044c4aa754ffb7ec3af92cb4cca435deed17240e';
+const EXPECTED_PAGE = 'a17cd053b28a2e4bf37ed3596eb45d42942d9bfa1ea3c101f5016a7cba652a14';
 const HOW_TO = '手動建檔是凍結區（CLAUDE.md「手動建檔凍結令」）：改之前必須先取得擁有者明確同意；同意後才在同一次變更更新本測試的指紋與同意紀錄。';
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');

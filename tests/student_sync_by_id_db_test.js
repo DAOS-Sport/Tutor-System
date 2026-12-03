@@ -109,42 +109,42 @@ async function syncFormal(raw) {
   try {
     await t('S1 Ragic 兩位同名不同身分證、本地只有一位：另一位另建，各拿各的 Ragic 紀錄編號', async () => {
       const p = await makeParent('1');
-      await addStudent(p.id, '鄭乙乙', 'G123456789');
+      await addStudent(p.id, '鄭乙乙', 'FIX-G-1289');
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `RF${suffix}` },
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `RG${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `RF${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `RG${suffix}` },
       ]));
       assert.deepEqual(await kids(p.id), [
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `RF${suffix}` },
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `RG${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `RF${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `RG${suffix}` },
       ]);
     });
 
     await t('S2 本地已有兩位同名不同身分證：同步不整位失敗，各自對上', async () => {
       const p = await makeParent('2');
-      await addStudent(p.id, '鄭乙乙', 'F223456789');
-      await addStudent(p.id, '鄭乙乙', 'G123456789');
+      await addStudent(p.id, '鄭乙乙', 'FIX-F-2289');
+      await addStudent(p.id, '鄭乙乙', 'FIX-G-1289');
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `R2G${suffix}` },
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `R2F${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `R2G${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `R2F${suffix}` },
       ]));
       assert.deepEqual(await kids(p.id), [
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `R2F${suffix}` },
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `R2G${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `R2F${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `R2G${suffix}` },
       ]);
     });
 
     await t('S3 兩位都已有 Ragic 紀錄編號，Ragic 順序顛倒：不互換', async () => {
       const p = await makeParent('3');
-      await addStudent(p.id, '鄭乙乙', 'F223456789', `R3F${suffix}`);
-      await addStudent(p.id, '鄭乙乙', 'G123456789', `R3G${suffix}`);
+      await addStudent(p.id, '鄭乙乙', 'FIX-F-2289', `R3F${suffix}`);
+      await addStudent(p.id, '鄭乙乙', 'FIX-G-1289', `R3G${suffix}`);
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `R3G${suffix}` },
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `R3F${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `R3G${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `R3F${suffix}` },
       ]));
       assert.deepEqual(await kids(p.id), [
-        { name: '鄭乙乙', id_number: 'F223456789', ragic_record_id: `R3F${suffix}` },
-        { name: '鄭乙乙', id_number: 'G123456789', ragic_record_id: `R3G${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', ragic_record_id: `R3F${suffix}` },
+        { name: '鄭乙乙', id_number: 'FIX-G-1289', ragic_record_id: `R3G${suffix}` },
       ]);
     });
 
@@ -160,9 +160,9 @@ async function syncFormal(raw) {
       const phone = `0975${suffix}`; made.phones.push(phone);
       const sourceId = `ZZSYNC5${suffix}`; made.sources.push(sourceId);
       const result = await syncFormal(z01Row(sourceId, phone, lineUid,
-        [{ name: '鄭乙乙', id: 'F223456789' }, { name: '鄭乙乙', id: 'G123456789' }]));
+        [{ name: '鄭乙乙', id: 'FIX-F-2289' }, { name: '鄭乙乙', id: 'FIX-G-1289' }]));
       assert.deepEqual(result.studentIssues.filter((i) => i.code === 'AMBIGUOUS_STUDENT_MATCH'), []);
-      assert.deepEqual((await kids(result.parent.id)).map((k) => k.id_number), ['F223456789', 'G123456789']);
+      assert.deepEqual((await kids(result.parent.id)).map((k) => k.id_number), ['FIX-F-2289', 'FIX-G-1289']);
     });
 
     await t('S6 正式 Z01 同步：子表兩位同名都沒身分證 → 照舊記 AMBIGUOUS、不建', async () => {
@@ -177,8 +177,8 @@ async function syncFormal(raw) {
     await t('S7 outbox 送出新孩子後回填 Ragic 紀錄編號：同名時依身分證找對人', async () => {
       const lineUid = uid();
       const p = await makeParent('7', { lineUid });
-      const older = await addStudent(p.id, '鄭乙乙', 'F223456789');
-      const newer = await addStudent(p.id, '鄭乙乙', 'G123456789');
+      const older = await addStudent(p.id, '鄭乙乙', 'FIX-F-2289');
+      const newer = await addStudent(p.id, '鄭乙乙', 'FIX-G-1289');
       const sourceId = `ZZSYNC7${suffix}`; made.sources.push(sourceId);
       const correlationId = crypto.randomUUID();
       const claim = (await pool.query(
@@ -188,7 +188,7 @@ async function syncFormal(raw) {
          VALUES ('CLAIM_LEGACY','SYNC_PENDING',$1,'鄭乙乙',$2,$3,$4,'RAGIC','Z01',$5,$6,NOW(),NOW()) RETURNING *`,
         [p.phone, p.id, newer, crypto.createHash('sha256').update(lineUid).digest('hex'), sourceId, correlationId])).rows[0];
       const payload = { canonical_parent_id: p.id, profile_patch: {}, skip_uid_write: true, verify_readback: false,
-        students_to_append: [{ name: '鄭乙乙', id_number: 'G123456789' }] };
+        students_to_append: [{ name: '鄭乙乙', id_number: 'FIX-G-1289' }] };
       const job = (await pool.query(
         `INSERT INTO ragic_sync_outbox
            (idempotency_key,claim_id,operation,source_system,source_table,source_record_id,payload_reference,
@@ -221,14 +221,14 @@ async function syncFormal(raw) {
     await t('S9 parentSync：兄弟姊妹身分證填反 → 不改名、不互換，也不整位家長失敗', async () => {
       const p = await makeParent('9');
       const ming = await addStudent(p.id, '王小明', 'A123456789', null, { synced: true });
-      const hua = await addStudent(p.id, '王小華', 'B123456789', null, { synced: true });
+      const hua = await addStudent(p.id, '王小華', 'FIX-B-1289', null, { synced: true });
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '王小明', id_number: 'B123456789', ragic_record_id: `R9A${suffix}` },
+        { name: '王小明', id_number: 'FIX-B-1289', ragic_record_id: `R9A${suffix}` },
         { name: '王小華', id_number: 'A123456789', ragic_record_id: `R9B${suffix}` },
       ]));
       const rows = await names(p.id);
       assert.deepEqual(rows.map((r) => [r.id, r.name, r.id_number]),
-        [[ming, '王小明', 'A123456789'], [hua, '王小華', 'B123456789']]);
+        [[ming, '王小明', 'A123456789'], [hua, '王小華', 'FIX-B-1289']]);
     });
 
     await t('S10 parentSync：同一個孩子先一筆沒身分證、再一筆有身分證 → 只有一位，補上身分證', async () => {
@@ -249,8 +249,8 @@ async function syncFormal(raw) {
       const lineUid = uid();
       const phone = `0982${suffix}`; made.phones.push(phone);
       const sourceId = `ZZSYNC11${suffix}`; made.sources.push(sourceId);
-      const first = await syncFormal(z01Row(sourceId, phone, lineUid, [{ name: '王小美', id: 'C123456780' }]));
-      await syncFormal(z01Row(sourceId, phone, lineUid, [{ name: '王小美', id: 'C123456789' }]));
+      const first = await syncFormal(z01Row(sourceId, phone, lineUid, [{ name: '王小美', id: 'FIX-C-1280' }]));
+      await syncFormal(z01Row(sourceId, phone, lineUid, [{ name: '王小美', id: 'FIX-C-1289' }]));
       assert.equal((await names(first.parent.id)).length, 1);
     });
 
@@ -261,27 +261,27 @@ async function syncFormal(raw) {
       const first = await syncFormal(z01Row(sourceId, phone, lineUid, [{ name: '陳大寶' }]));
       const old = (await names(first.parent.id))[0];
       const result = await syncFormal(z01Row(sourceId, phone, lineUid,
-        [{ name: '陳大寶', id: 'D123456789' }, { name: '陳大寶', id: 'D223456789' }]));
+        [{ name: '陳大寶', id: 'FIX-D-1289' }, { name: '陳大寶', id: 'FIX-D-2289' }]));
       assert.ok(result.studentIssues.some((i) => i.code === 'AMBIGUOUS_STUDENT_MATCH'), JSON.stringify(result.studentIssues));
       assert.deepEqual(await names(first.parent.id), [old]);
     });
 
-    await t('S13 parentSync：本地兩位不同名但身分證相同、Ragic 換新紀錄編號 → 不整位失敗，各自對上', async () => {
+    await t('S13 parentSync：本地兩位不同名但有效證號相同、Ragic 換新紀錄編號 → 保留兩筆舊連結', async () => {
       const p = await makeParent('c');
-      await addStudent(p.id, '王小明', 'E123456789', `R13old1${suffix}`, { synced: true });
-      await addStudent(p.id, '王小華', 'E123456789', `R13old2${suffix}`, { synced: true });
+      await addStudent(p.id, '王小明', 'FIX-E-1289', `R13old1${suffix}`, { synced: true });
+      await addStudent(p.id, '王小華', 'FIX-E-1289', `R13old2${suffix}`, { synced: true });
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '王小明', id_number: 'E123456789', ragic_record_id: `R13new1${suffix}` },
-        { name: '王小華', id_number: 'E123456789', ragic_record_id: `R13new2${suffix}` },
+        { name: '王小明', id_number: 'FIX-E-1289', ragic_record_id: `R13new1${suffix}` },
+        { name: '王小華', id_number: 'FIX-E-1289', ragic_record_id: `R13new2${suffix}` },
       ]));
       assert.deepEqual((await kids(p.id)).map((k) => [k.name, k.ragic_record_id]).sort(),
-        [['王小明', `R13new1${suffix}`], ['王小華', `R13new2${suffix}`]].sort());
+        [['王小明', `R13old1${suffix}`], ['王小華', `R13old2${suffix}`]].sort());
     });
 
     const tasks = async (parentId) => (await pool.query(
       `SELECT reason_code FROM parent_identity_backoffice_tasks WHERE canonical_parent_id=$1`, [parentId])).rows.map((r) => r.reason_code);
 
-    await t('S14 同一個孩子在 Ragic 出現兩次（同名同身分證）→ 只有一位', async () => {
+    await t('S14 同名同號出現兩次 → 僅沿用已確認的來源連結，無證明時留待核對', async () => {
       const p = await makeParent('d');
       await addStudent(p.id, '王小明', 'A123456789', `R14a${suffix}`, { synced: true });
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
@@ -293,7 +293,8 @@ async function syncFormal(raw) {
       await inTx((c) => parentSync.upsertLocalStudents(c, q.id, [
         { name: '王小明', id_number: 'A123456789' }, { name: '王小明', id_number: 'A123456789' },
       ]));
-      assert.equal((await names(q.id)).length, 1);
+      assert.equal((await names(q.id)).length, 0);
+      assert.deepEqual(await tasks(q.id), ['STUDENT_MATCH_AMBIGUOUS']);
     });
 
     await t('S15 parentSync 對不出是哪一位而略過時，開一張人工整理單；重跑不會多開', async () => {
@@ -301,20 +302,20 @@ async function syncFormal(raw) {
       await addStudent(p.id, '陳同名', null, null, { synced: true });
       await addStudent(p.id, '陳同名', null, null, { synced: true });
       for (let i = 0; i < 2; i += 1) {
-        await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [{ name: '陳同名', id_number: 'D123456789' }]));
+        await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [{ name: '陳同名', id_number: 'FIX-D-1289' }]));
       }
       assert.equal((await names(p.id)).length, 2);
       assert.deepEqual(await tasks(p.id), ['STUDENT_MATCH_AMBIGUOUS']);
     });
 
     await t('S16 舊孩子沒身分證＋新註冊的同名孩子有身分證、Ragic 兩位都在 → 各自對上、不開整理單', async () => {
-      for (const [tag, order] of [['g', ['F223456789', 'G123456789']], ['h', ['G123456789', 'F223456789']]]) {
+      for (const [tag, order] of [['g', ['FIX-F-2289', 'FIX-G-1289']], ['h', ['FIX-G-1289', 'FIX-F-2289']]]) {
         const p = await makeParent(tag);
         const old = await addStudent(p.id, '鄭乙乙', null, null, { synced: true });
-        const fresh = await addStudent(p.id, '鄭乙乙', 'G123456789', null, { synced: true });
+        const fresh = await addStudent(p.id, '鄭乙乙', 'FIX-G-1289', null, { synced: true });
         await inTx((c) => parentSync.upsertLocalStudents(c, p.id, order.map((id) => ({ name: '鄭乙乙', id_number: id }))));
         const rows = await names(p.id);
-        assert.deepEqual(rows.map((r) => [r.id, r.id_number]), [[old, 'F223456789'], [fresh, 'G123456789']]);
+        assert.deepEqual(rows.map((r) => [r.id, r.id_number]), [[old, 'FIX-F-2289'], [fresh, 'FIX-G-1289']]);
         assert.deepEqual(await tasks(p.id), []);
       }
     });
@@ -323,25 +324,26 @@ async function syncFormal(raw) {
       const p = await makeParent('i');
       const x = (await pool.query(
         `INSERT INTO students (parent_id,name,id_number,birth_date,gender,is_active,last_synced_at)
-         VALUES ($1,'鄭乙乙','F223456789','2012-01-01','男',TRUE,NOW()) RETURNING id`, [p.id])).rows[0].id;
+         VALUES ($1,'鄭乙乙','FIX-F-2289','2012-01-01','男',TRUE,NOW()) RETURNING id`, [p.id])).rows[0].id;
       await pool.query(
         `INSERT INTO students (parent_id,name,id_number,birth_date,gender,is_active,last_synced_at)
-         VALUES ($1,'鄭乙乙','G123456789','2015-06-06','女',TRUE,NOW())`, [p.id]);
+         VALUES ($1,'鄭乙乙','FIX-G-1289','2015-06-06','女',TRUE,NOW())`, [p.id]);
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '鄭乙乙', id_number: 'F223456789', birth_date: '2012-01-01', gender: '男' },
-        { name: '鄭乙乙', id_number: 'F223456789', birth_date: '2015-06-06', gender: '女' },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', birth_date: '2012-01-01', gender: '男' },
+        { name: '鄭乙乙', id_number: 'FIX-F-2289', birth_date: '2015-06-06', gender: '女' },
       ]));
       const row = (await pool.query(`SELECT to_char(birth_date,'YYYY-MM-DD') AS b, gender FROM students WHERE id=$1`, [x])).rows[0];
-      assert.deepEqual(row, { b: '2012-01-01', gender: ragic.normalizeGender('男') }, JSON.stringify(row));
+      assert.deepEqual(row, { b: '2012-01-01', gender: '男' }, JSON.stringify(row));
       assert.deepEqual(await tasks(p.id), ['STUDENT_MATCH_AMBIGUOUS']);
     });
 
     await t('S18 同一個孩子出現兩次、第二筆才有生日血型 → 補上空白欄位，不覆蓋已有的', async () => {
       const p = await makeParent('j');
-      const x = await addStudent(p.id, '王小明', 'A123456789', null, { synced: true });
+      const rid = `R18${suffix}`;
+      const x = await addStudent(p.id, '王小明', 'A123456789', rid, { synced: true });
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '王小明', id_number: 'A123456789', gender: '男' },
-        { name: '王小明', id_number: 'A123456789', birth_date: '2013-03-03', blood_type: 'O' },
+        { name: '王小明', id_number: 'A123456789', ragic_record_id: rid, gender: '男' },
+        { name: '王小明', id_number: 'A123456789', ragic_record_id: rid, birth_date: '2013-03-03', blood_type: 'O' },
       ]));
       const row = (await pool.query(
         `SELECT to_char(birth_date,'YYYY-MM-DD') AS b, blood_type, gender FROM students WHERE id=$1`, [x])).rows[0];
@@ -351,10 +353,11 @@ async function syncFormal(raw) {
 
     await t('S19 同一個孩子兩筆只是性別寫法不同（男／生理男）→ 不算衝突、不開整理單', async () => {
       const p = await makeParent('k');
-      await addStudent(p.id, '王小明', 'A123456789', null, { synced: true });
+      const rid = `R19${suffix}`;
+      await addStudent(p.id, '王小明', 'A123456789', rid, { synced: true });
       await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-        { name: '王小明', id_number: 'A123456789', gender: '男' },
-        { name: '王小明', id_number: 'A123456789', gender: '生理男' },
+        { name: '王小明', id_number: 'A123456789', ragic_record_id: rid, gender: '男' },
+        { name: '王小明', id_number: 'A123456789', ragic_record_id: rid, gender: '生理男' },
       ]));
       assert.deepEqual(await tasks(p.id), []);
     });
@@ -368,7 +371,7 @@ async function syncFormal(raw) {
           const rid = `R20collision${scenario}${suffix}`;
           const targetRid = `R20target${scenario}${suffix}`;
           const target = await addStudent(p.id, '目標學員', 'A123456789', targetRid, { synced: true });
-          const sibling = await addStudent(other.id, '另一位學員', 'B123456789', rid, { synced: true });
+          const sibling = await addStudent(other.id, '另一位學員', 'FIX-B-1289', rid, { synced: true });
           const sourceId = `ZZSYNC20${scenario}${suffix}`; made.sources.push(sourceId);
           const raw = z01Row(sourceId, p.phone, p.line_uid, [{ name: '目標學員', id: 'A123456789' }]);
           raw._subtable_1001119['row-1']._ragicId = rid;
@@ -376,7 +379,7 @@ async function syncFormal(raw) {
           const rows = (await pool.query(
             `SELECT id,name,id_number,ragic_record_id FROM students WHERE id=ANY($1::uuid[]) ORDER BY name`, [[target, sibling]])).rows;
           assert.deepEqual(rows, [
-            { id: sibling, name: '另一位學員', id_number: 'B123456789', ragic_record_id: rid },
+            { id: sibling, name: '另一位學員', id_number: 'FIX-B-1289', ragic_record_id: rid },
             { id: target, name: '目標學員', id_number: 'A123456789', ragic_record_id: targetRid },
           ].sort((a, b) => a.name < b.name ? -1 : 1));
           scenario++;
@@ -387,11 +390,12 @@ async function syncFormal(raw) {
     await t('S21 重複來源遵守 preservePending：本地清空維持待同步；已同步與嚴格刷新仍補空白', async () => {
       for (const [tag, synced, preservePending] of [['50', false, true], ['51', true, true], ['52', false, false]]) {
         const p = await makeParent(tag);
-        const id = await addStudent(p.id, '待同步學員', 'A123456789', null, { synced });
+        const rid = `R21${tag}${suffix}`;
+        const id = await addStudent(p.id, '待同步學員', 'A123456789', rid, { synced });
         await pool.query(`UPDATE students SET birth_date=NULL,gender='',blood_type='',student_code='' WHERE id=$1`, [id]);
         await inTx((c) => parentSync.upsertLocalStudents(c, p.id, [
-          { name: '待同步學員', id_number: 'A123456789' },
-          { name: '待同步學員', id_number: 'A123456789', birth_date: '2012-01-01', gender: '男', blood_type: 'O', student_code: 'REMOTE' },
+          { name: '待同步學員', id_number: 'A123456789', ragic_record_id: rid },
+          { name: '待同步學員', id_number: 'A123456789', ragic_record_id: rid, birth_date: '2012-01-01', gender: '男', blood_type: 'O', student_code: 'REMOTE' },
         ], { preservePending }));
         const row = (await pool.query(
           `SELECT to_char(birth_date,'YYYY-MM-DD') AS birth_date,gender,blood_type,student_code,last_synced_at IS NULL AS pending

@@ -18,6 +18,7 @@ const {
 const ragicWriter = require('./ragicWriter');
 const { maskName, maskPhone } = require('../utils/piiMask');
 const { formatRagicDate } = require('../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 
 // ── 館別代碼 → 名稱（寫回 Ragic 用）────────────────────────────────────────
 // Ragic 的「館別」欄位（Z01 1002174 / Z02 1002175）存的是場館「名稱」（如「新北高中」），
@@ -833,7 +834,7 @@ function mapZ01Parent(record) {
  *   (c) 直接把子表格欄位放到第一層 record 上（單列子表格時）
  * 任一狀況都要能解出來；解不出來時回 []，由 caller 決定容錯。
  */
-function parseZ01Students(record) {
+function parseZ01Students(record, { rawIdNumber = false } = {}) {
   if (!record || typeof record !== 'object') return [];
 
   const subtable =
@@ -849,11 +850,11 @@ function parseZ01Students(record) {
         ? Object.entries(subtable).map(([rowKey, row]) => ({ row, rowKey }))
         : []);
 
-  const pick = (row, keys) => {
+  const pick = (row, keys, raw = false) => {
     for (const key of keys) {
       const value = row?.[key];
       if (value !== undefined && value !== null && String(value).trim() !== '') {
-        return String(value).trim();
+        return raw ? String(value) : String(value).trim();
       }
     }
     return '';
@@ -870,12 +871,13 @@ function parseZ01Students(record) {
 
   return rows.map(({ row, rowKey }) => {
     const name = pick(row, ['1001115', '學員姓名']);
+    const idNumber = pick(row, ['1001118', '身分證字號'], rawIdNumber);
     return {
       row_key: rowKey,
       name,
       birth_date: normalizeDate(pick(row, ['1001116', '出生年月日'])),
       gender: pick(row, ['1001117', '(學)性別', '學(性別)']),
-      id_number: pick(row, ['1001118', '身分證字號']).toUpperCase(),
+      id_number: rawIdNumber ? idNumber : idNumber.toUpperCase(),
       blood_type: pick(row, ['1001880', '血型']),
       student_code: pick(row, ['1001132', '學員編號']),
       registered_phone: pick(row, ['1004090', '登記電話']),
@@ -998,7 +1000,7 @@ async function createParentWithStudentsInRagic({ parent, students = [], lineUid 
     const id = validateNewSourceStudent(student);
     if (seenStudentIds.has(id)) throw Object.assign(new Error('學員身分資料重複，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     seenStudentIds.add(id);
-    if (await getStudentByIdNumber(id)) throw Object.assign(new Error('學員已有來源資料，請核對既有家庭'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    if (await findZ02ForSourceStudent(student, null, id)) throw Object.assign(new Error('學員已有來源資料，請核對既有家庭'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
   }
 
   const payload = {
@@ -1046,11 +1048,11 @@ async function createParentWithStudentsInRagic({ parent, students = [], lineUid 
 // Z01 owns the student subtable; Z02 is generated from it. Never synthesize its code.
 // Leave confirmed/uncertain upstream writes in place: retry reconciles by identity.
 function validateNewSourceStudent(student = {}) {
-  const id = String(student?.id_number || '').trim().toUpperCase();
-  const missing = [['姓名', student?.name], ['生日', student?.birth_date], ['性別', student?.gender], ['身分證字號', id]]
+  const id = normalizeStudentIdNumber(student?.id_number);
+  const missing = [['姓名', student?.name], ['生日', student?.birth_date], ['性別', student?.gender], [STUDENT_ID_LABEL, id]]
     .filter(([, value]) => !String(value || '').trim()).map(([label]) => label);
   if (missing.length) throw Object.assign(new Error('請補齊學員：' + missing.join('、')), { code: 'RAGIC_VALIDATION_ERROR' });
-  if (!/^[A-Z]\d{9}$/.test(id)) throw Object.assign(new Error('學員身分證字號格式錯誤，請核對英文字母與 9 碼數字'), { code: 'RAGIC_VALIDATION_ERROR' });
+  if (!isValidStudentIdNumber(id)) throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'RAGIC_VALIDATION_ERROR' });
   return id;
 }
 
@@ -1068,25 +1070,32 @@ async function syncParentStudentsStrict({ parent, students = [], ragicRecordId }
   }
   const list = students.filter(Boolean);
   const seen = new Set(); const payload = {}; const ids = [];
-  const sourceRows = parseZ01Students(before);
+  const sourceRows = parseZ01Students(before, { rawIdNumber: true });
   for (const student of list) {
-    const id = validateNewSourceStudent(student);
+    const id = normalizeStudentIdNumber(student.id_number);
+    const matches = id ? sourceRows.filter(row => normalizeStudentIdNumber(row.id_number) === id) : [];
+    if (matches.length > 1) throw Object.assign(new Error('學員身分對應多筆來源，請人工核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    const source = matches[0];
+    if (!source) validateNewSourceStudent(student);
     if (seen.has(id)) throw Object.assign(new Error('學員身分資料重複，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     seen.add(id);
-    const matches = sourceRows.filter(row => row.id_number === id);
-    const remote = await getStudentByIdNumber(id);
-    if (matches.length > 1 || (remote && (
+    const remote = await findZ02ForSourceStudent(student, source, id);
+    const remoteCode = String(remote?.[FIELD.Z02.STUDENT_CODE] || '').trim();
+    const remoteId = normalizeStudentIdNumber(remote?.[FIELD.Z02.ID_NUMBER]);
+    if (remote && (
       String(remote[FIELD.Z02.NAME] || '').trim() !== String(student.name).trim() ||
-      String(remote[FIELD.Z02.PARENT_PHONE] || '').trim() !== phone
-    ))) throw Object.assign(new Error('學員已連結其他資料，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
-    if (matches.length) {
-      if (matches[0].name !== String(student.name).trim()) throw Object.assign(new Error('學員姓名不符，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+      String(remote[FIELD.Z02.PARENT_PHONE] || '').trim() !== phone ||
+      (source?.student_code && remoteCode && remoteCode !== source.student_code) ||
+      (remoteId && remoteId !== id)
+    )) throw Object.assign(new Error('學員已連結其他資料，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    if (source) {
+      if (source.name !== String(student.name).trim()) throw Object.assign(new Error('學員姓名不符，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     } else {
       // Existing Z02 without this source row needs review, never create a duplicate.
       if (remote) throw Object.assign(new Error('學員來源連結需核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
-      Object.assign(payload, buildZ01StudentPayload(student, -(ids.length + 1), true));
+      Object.assign(payload, buildZ01StudentPayload({ ...student, id_number: id }, -(ids.length + 1), true));
     }
-    ids.push(id);
+    ids.push({ id, student });
   }
   if (Object.keys(payload).length) {
     await ragicWriter.postFormPath(_recordPath(process.env.RAGIC_FORM_Z01, ragicRecordId), payload, {
@@ -1096,15 +1105,19 @@ async function syncParentStudentsStrict({ parent, students = [], ragicRecordId }
     _cacheInvalidate('z01:'); _cacheInvalidate('z02:');
   }
   const after = await getParentRecordByRagicId(ragicRecordId);
-  const rows = parseZ01Students(after); const studentRecordIds = []; const studentCodes = [];
-  for (const id of ids) {
-    const source = rows.filter(row => row.id_number === id);
-    const remote = await getStudentByIdNumber(id);
+  const rows = parseZ01Students(after, { rawIdNumber: true });
+  const studentRecordIds = []; const studentCodes = [];
+  for (const { id, student } of ids) {
+    const matches = rows.filter(row => normalizeStudentIdNumber(row.id_number) === id);
+    const source = matches.length === 1 ? matches[0] : null;
+    const remote = source && await findZ02ForSourceStudent(student, source, id);
     const recordId = remote?._ragicId || remote?.ragicId;
     const code = String(remote?.[FIELD.Z02.STUDENT_CODE] || '').trim();
-    if (source.length !== 1 || !source[0].student_code || !recordId || !code || code !== source[0].student_code ||
+    const remoteId = normalizeStudentIdNumber(remote?.[FIELD.Z02.ID_NUMBER]);
+    if (!source?.student_code || source.name !== String(student.name).trim() || !recordId ||
+        code !== source.student_code || (remoteId && remoteId !== id) ||
         String(remote[FIELD.Z02.PARENT_PHONE] || '').trim() !== phone ||
-        String(remote[FIELD.Z02.NAME] || '').trim() !== source[0].name) {
+        String(remote[FIELD.Z02.NAME] || '').trim() !== source.name) {
       throw Object.assign(new Error('學員寫入尚未確認，請稍後重試'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
     }
     studentRecordIds.push(String(recordId)); studentCodes.push(code);
@@ -1261,39 +1274,34 @@ async function getParentRecordByRagicId(ragicRecordId) {
   return Object.values(data)[0] || null;
 }
 
-function findZ01StudentRowIndex(z01Record, student) {
-  const rows = parseZ01Students(z01Record);
+function findZ01StudentRow(z01Record, student) {
+  const rows = parseZ01Students(z01Record, { rawIdNumber: true });
   const code = String(student?.student_code || '').trim();
-  const idNumber = String(student?._match_id_number || student?.id_number || '').trim().toUpperCase();
-  const ragicId = String(student?.ragic_record_id || '').trim();
-  const matched = rows.find((row) => (
-    (ragicId && String(row.ragic_record_id || '') === ragicId) ||
-    (code && String(row.student_code || '') === code) ||
-    (idNumber && String(row.id_number || '').toUpperCase() === idNumber)
-  ));
-  if (!matched) return null;
-  return matched.row_key;
+  const idNumber = normalizeStudentIdNumber(student?._match_id_number || student?.id_number);
+  const byCode = code ? rows.filter((row) => row.student_code === code) : [];
+  const matches = byCode.length ? byCode
+    : rows.filter((row) => isValidStudentIdNumber(idNumber) && normalizeStudentIdNumber(row.id_number) === idNumber);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 async function updateStudentInParentSubtable({ ragicRecordId, student }) {
   if (!ragicRecordId) throw new Error('ragicRecordId 必填');
   if (!student?.name) throw new Error('student.name 必填');
   const z01Record = await getParentRecordByRagicId(ragicRecordId);
-  let rowIndex = findZ01StudentRowIndex(z01Record, student);
-  if (rowIndex == null) {
-    // 子表格找不到對應列（學員尚未寫進 Z01、或無 id_number/編號 可比對）→ 視為新列附加，
-    // 索引取目前列數（與新增流程 buildZ01StudentPayload(startIndex) 一致），避免整筆編輯被擋掉。
+  const source = findZ01StudentRow(z01Record, student);
+  if (!source) {
     throw Object.assign(new Error('學員來源列不存在，請重新同步'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
-    console.log('[student-sync] Z01 子表格：無對應列 → 附加新列', { ragicRecordId, rowIndex, student: maskName(student?.name) });
-  } else {
-    console.log('[student-sync] Z01 子表格：比對到既有列 → 更新', { ragicRecordId, rowIndex, student: maskName(student?.name) });
   }
+  const rowIndex = source.row_key;
+  const id = normalizeStudentIdNumber(student.id_number);
+  const changeId = isValidStudentIdNumber(id) && id !== normalizeStudentIdNumber(source.id_number);
+  console.log('[student-sync] Z01 子表格：比對到既有列 → 更新', { ragicRecordId, rowIndex, student: maskName(student?.name) });
   const raw = await postRagicStrict(
     _recordPath(process.env.RAGIC_FORM_Z01, ragicRecordId),
-    buildZ01StudentPayload(student, rowIndex)
+    buildZ01StudentPayload(changeId ? student : { ...student, id_number: undefined }, rowIndex)
   );
   _cacheInvalidate('z01:');
-  return { rowIndex, raw };
+  return { rowIndex, raw, sourceIdNumber: source.id_number };
 }
 
 // Z02：依身分證字號查詢學員（必須用 where=<fid>,eq,... 才能精確過濾）
@@ -1302,6 +1310,34 @@ async function getStudentByIdNumber(idNumber) {
   const records = Object.values(data);
   if (records.length > 1) throw Object.assign(new Error('學員身分對應多筆來源，請人工核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
   return records[0] || null;
+}
+
+// Ragic 的 eq 用來源實際字串。已知舊寫法與正規化寫法都查，兩筆不同來源要人工確認。
+async function getStudentByIdSpellings(...values) {
+  let match = null;
+  for (const value of new Set(values.filter(Boolean).map(String))) {
+    const row = await getStudentByIdNumber(value);
+    if (!row) continue;
+    if (match && String(row._ragicId || row.ragicId || '') !== String(match._ragicId || match.ragicId || '')) {
+      throw Object.assign(new Error('學員身分對應多筆來源，請人工核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    }
+    match = row;
+  }
+  return match;
+}
+
+async function findZ02ForSourceStudent(student, source, id) {
+  const remote = await getStudentByIdSpellings(source?.id_number, student.id_number, id);
+  const linkedId = String(student.ragic_record_id || '').trim();
+  if (linkedId) {
+    const linked = remote || await getStudentRecordByRagicId(linkedId);
+    if (!linked || String(linked._ragicId || linked.ragicId || '') !== linkedId) {
+      throw Object.assign(new Error('既有學員連結無法確認'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
+    }
+    return linked;
+  }
+  const code = source?.student_code || student.student_code;
+  return remote || (code ? await getStudentByCode(code) : null);
 }
 
 async function getStudentRecordByRagicId(ragicRecordId) {
@@ -1385,7 +1421,7 @@ async function buildZ02StudentPayload({ parent, student, setIdentity = false }) 
   return payload;
 }
 
-async function upsertZ02ForParentStudent({ parent, student }) {
+async function upsertZ02ForParentStudent({ parent, student, sourceIdNumber }) {
   let z02Record = null;
   let matchedBy = null;
   if (student.ragic_record_id) {
@@ -1395,19 +1431,27 @@ async function upsertZ02ForParentStudent({ parent, student }) {
   } else if (student.student_code) {
     z02Record = await getStudentByCode(student.student_code);
     if (z02Record) matchedBy = 'student_code';
-  } else {
+  }
+  if (!z02Record) {
     const matchIdNumber = student._match_id_number || student.id_number;
-    if (matchIdNumber) {
-      z02Record = await getStudentByIdNumber(String(matchIdNumber).toUpperCase());
+    const normalized = normalizeStudentIdNumber(matchIdNumber);
+    if (isValidStudentIdNumber(normalized)) {
+      z02Record = await getStudentByIdSpellings(
+        normalizeStudentIdNumber(sourceIdNumber) === normalized ? sourceIdNumber : null,
+        matchIdNumber, normalized
+      );
       if (z02Record) matchedBy = 'id_number';
     }
   }
 
   const parentPhone = String(parent?.phone || '').trim();
-  const targetIdNumber = student.id_number ? String(student.id_number).toUpperCase() : '';
+  const targetIdNumber = normalizeStudentIdNumber(student.id_number);
   const recordId = z02Record?._ragicId || z02Record?.ragicId || null;
-  if (targetIdNumber) {
-    const existingByTargetId = await getStudentByIdNumber(targetIdNumber);
+  if (isValidStudentIdNumber(targetIdNumber)) {
+    const existingByTargetId = await getStudentByIdSpellings(
+      normalizeStudentIdNumber(sourceIdNumber) === targetIdNumber ? sourceIdNumber : null,
+      student.id_number, targetIdNumber
+    );
     const existingTargetRecordId = existingByTargetId?._ragicId || existingByTargetId?.ragicId || null;
     if (existingByTargetId && (!recordId || String(existingTargetRecordId || '') !== String(recordId))) {
       const e = new Error(`身分證字號 ${targetIdNumber} 已被其他學員使用`);
@@ -1444,6 +1488,8 @@ async function upsertZ02ForParentStudent({ parent, student }) {
   if (!z02Record) return (await createStudentZ01Z02Strict({ parent, student })).z02;
   const setIdentity = false;
   const payload = await buildZ02StudentPayload({ parent, student, setIdentity });
+  const storedId = normalizeStudentIdNumber(z02Record[FIELD.Z02.ID_NUMBER]);
+  if (!isValidStudentIdNumber(targetIdNumber) || storedId === targetIdNumber) delete payload[FIELD.Z02.ID_NUMBER];
   if (!recordId) throw Object.assign(new Error('既有學員來源缺少 record id'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
   const raw = await upsertStudentStrict(payload, recordId);
   return { ragicRecordId: recordId, raw };
@@ -1463,12 +1509,13 @@ async function updateStudentZ01Z02Strict({ parent, student }) {
   const existing = await getParentRecordByRagicId(ragicRecordId);
   if (existing) _assertNoZ01LineUidConflict(existing, lineUid, 'updateStudentZ01Z02Strict');
   await upsertParentStrict({ [FIELD.Z01.LINE_UID]: lineUid }, ragicRecordId);
+  let sourceIdNumber;
   try {
-    await updateStudentInParentSubtable({ ragicRecordId, student });
+    ({ sourceIdNumber } = await updateStudentInParentSubtable({ ragicRecordId, student }));
   } catch (err) {
     console.warn('[student-sync] Z01 子表更新略過（非致命，靠 Z02 連動帶出）:', err.message);
   }
-  const z02 = await upsertZ02ForParentStudent({ parent, student });
+  const z02 = await upsertZ02ForParentStudent({ parent, student, sourceIdNumber });
   return { z01: null, z02, parentRagicRecordId: ragicRecordId };
 }
 
@@ -1479,12 +1526,13 @@ async function updateStudentFromZ03Strict({ parent, student }) {
     throw err;
   }
   const ragicRecordId = String(parent.ragic_record_id);
+  let sourceIdNumber;
   try {
-    await updateStudentInParentSubtable({ ragicRecordId, student });
+    ({ sourceIdNumber } = await updateStudentInParentSubtable({ ragicRecordId, student }));
   } catch (err) {
     console.warn('[student-sync] Z03 Z01 子表更新略過（非致命，靠 Z02 連動帶出）:', err.message);
   }
-  const z02 = await upsertZ02ForParentStudent({ parent, student });
+  const z02 = await upsertZ02ForParentStudent({ parent, student, sourceIdNumber });
   return { z01: null, z02, parentRagicRecordId: ragicRecordId };
 }
 

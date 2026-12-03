@@ -147,7 +147,7 @@ export default function RagicZ01Modal({ isNew, parent: initParent, students: ini
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-gray-300 bg-gray-100 font-bold text-gray-600">
-                    {['項次', '學員姓名 *', '出生年月日 *', '(學)性別 *', '身分證字號 *', '血型 *', '歲數', '學員編號', '狀態', '動作'].map((h) => (
+                    {['項次', '學員姓名 *', '出生年月日 *', '(學)性別 *', '身分證／居留證／護照號碼 *', '血型 *', '歲數', '學員編號', '狀態', '動作'].map((h) => (
                       <th key={h} className="border-r border-gray-200 p-2">{h}</th>
                     ))}
                   </tr>
@@ -166,7 +166,7 @@ export default function RagicZ01Modal({ isNew, parent: initParent, students: ini
                         </select>
                       </td>
                       <td className="border-r border-gray-200 p-2">
-                        <input className={`${inputCls} font-mono`} value={kid.id_number || ''} onChange={(e) => setKid(i, { id_number: e.target.value.toUpperCase() })} placeholder="A123456789" />
+                        <input className={`${inputCls} font-mono`} value={kid.id_number || ''} onChange={(e) => setKid(i, { id_number: e.target.value })} placeholder="請輸入證號" />
                       </td>
                       <td className="border-r border-gray-200 p-2">
                         <select className={inputCls} value={kid.blood_type || '不清楚'} onChange={(e) => setKid(i, { blood_type: e.target.value })}>
