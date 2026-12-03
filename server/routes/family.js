@@ -17,6 +17,8 @@
  *        同時只能有一筆審核中。
  */
 const express = require('express');
+const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const { pool } = require('../models/db');
 const { requireParent } = require('../middlewares/parentAuth');
 const familyScope = require('../services/familyScope');
@@ -218,10 +220,11 @@ router.post('/requests', async (req, res) => {
       return fail(res, 409, 'STUDENT_IN_FAMILY', '這位孩子已在您的家庭中。');
     }
     // 我名下跟這個孩子同一個身分證的那份（重複登記）→ 核准時依 §9 處理
-    const dup = target.id_number
+    const targetIdNumber = normalizeStudentIdNumber(target.id_number);
+    const dup = targetIdNumber
       ? await client.query(
-        `SELECT id FROM students WHERE parent_id = $1 AND UPPER(id_number) = UPPER($2) AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
-        [req.parent.id, target.id_number])
+        `SELECT id FROM students WHERE parent_id = $1 AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+        [req.parent.id, targetIdNumber])
       : { rows: [] };
     const ins = await client.query(
       `INSERT INTO family_join_requests (applicant_parent_id, target_student_id, duplicate_student_id, relationship, note)

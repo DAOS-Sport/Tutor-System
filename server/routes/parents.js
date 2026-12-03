@@ -18,6 +18,7 @@ const { refreshParentMirrorFromRagic, ParentRefreshError, assertZ01Complete } = 
 const { diffChanges, writeStudentAudit, parentActor } = require('../services/studentAudit');
 const { formatPlainDate } = require('../utils/dateTime');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const familyProfile = require('../services/familyProfile');
 const familyScope = require('../services/familyScope');
 const familyAdmin = require('../services/familyAdmin');
@@ -78,15 +79,15 @@ function sameStudentValue(a, b) {
 
 function ragicStudentMatchesExpected(rows, expected, ragicRecordId = null) {
   if (!expected) return true;
-  const idNum = String(expected.id_number || '').trim().toUpperCase();
+  const idNum = normalizeStudentIdNumber(expected.id_number);
   const rid = ragicRecordId ? String(ragicRecordId).trim() : '';
   const found = (rows || []).find((row) => (
     (rid && String(row?.ragic_record_id || '').trim() === rid) ||
-    (idNum && String(row?.id_number || '').trim().toUpperCase() === idNum)
+    (idNum && normalizeStudentIdNumber(row?.id_number) === idNum)
   ));
   if (!found) return false;
   if (!sameStudentValue(found.name, expected.name)) return false;
-  if (idNum && String(found.id_number || '').trim().toUpperCase() !== idNum) return false;
+  if (idNum && normalizeStudentIdNumber(found.id_number) !== idNum) return false;
   if (expected.birth_date && isoDate(found.birth_date) !== isoDate(expected.birth_date)) return false;
   if (expected.gender && ragic.normalizeGender(found.gender) !== ragic.normalizeGender(expected.gender)) return false;
   if (expected.blood_type && String(found.blood_type || '').trim() !== String(expected.blood_type || '').trim()) return false;
@@ -242,6 +243,7 @@ async function parentForStrictStudentSync(parent, lineUid) {
 async function persistStudentMirrorAfterRagic({ parentId, studentId = null, student, sync = null, markSynced = false }) {
   const z02Id = sync?.z02?.ragicRecordId ? String(sync.z02.ragicRecordId) : null;
   const parentRagicId = sync?.parentRagicRecordId ? String(sync.parentRagicRecordId) : null;
+  const normalizedId = normalizeStudentIdNumber(student.id_number);
   let savedId = studentId;
   const syncedSql = markSynced ? 'NOW()' : 'NULL';
   const client = await pool.connect();
@@ -256,12 +258,12 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
       );
       if (!current.rowCount) savedId = null;
     }
-    if (!savedId && student.id_number) {
+    if (!savedId && normalizedId) {
       const existing = await client.query(
         `SELECT id FROM students
-          WHERE parent_id = $1 AND id_number = $2 AND COALESCE(is_active, TRUE) = TRUE
+          WHERE parent_id = $1 AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE
           LIMIT 1`,
-        [parentId, student.id_number]
+        [parentId, normalizedId]
       );
       if (existing.rowCount) savedId = existing.rows[0].id;
     }
@@ -297,6 +299,7 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
     }
 
     if (savedId) {
+      const idNumber = normalizedId === normalizeStudentIdNumber(before.id_number) ? before.id_number : student.id_number;
       const updated = await client.query(
         `UPDATE students SET
             name = $3,
@@ -308,7 +311,7 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
             last_synced_at = ${syncedSql},
             updated_at = NOW()
           WHERE id = $1 AND parent_id = $2`,
-        [savedId, parentId, student.name, student.id_number, student.birth_date, student.gender || null, student.blood_type || '', z02Id]
+        [savedId, parentId, student.name, idNumber, student.birth_date, student.gender || null, student.blood_type || '', z02Id]
       );
       if (!updated.rowCount) savedId = null;
     }
@@ -629,7 +632,7 @@ router.post('/me/students', requireParent, async (req, res) => {
     // demo 帳號：學員直接寫本地（僅查重），不進 Ragic。
     if (isDemoParent(parent, req.parent.lineUid)) {
       const dupDemo = await pool.query(
-        `SELECT id, parent_id FROM students WHERE id_number = $1 LIMIT 1`, [s.id_number]);
+        `SELECT id, parent_id FROM students WHERE ${studentIdNumberSql('id_number')} = $1 LIMIT 1`, [s.id_number]);
       if (dupDemo.rowCount && String(dupDemo.rows[0].parent_id) !== String(req.parent.id)) {
         return res.status(409).json({ error: '此證號已有學員資料', code: 'STUDENT_ID_DUPLICATED' });
       }
@@ -644,7 +647,7 @@ router.post('/me/students', requireParent, async (req, res) => {
     const dupRows = (await pool.query(
       `SELECT id, parent_id, is_active, name, id_number, birth_date, gender, blood_type, student_code, ragic_record_id
          FROM students
-        WHERE id_number = $1
+        WHERE ${studentIdNumberSql('id_number')} = $1
         ORDER BY (parent_id::text = $2) DESC, COALESCE(is_active, TRUE) DESC,
                  (ragic_record_id IS NOT NULL) DESC, created_at ASC`,
       [s.id_number, String(req.parent.id)]
@@ -757,9 +760,9 @@ router.patch('/me/students/:id', requireParent, async (req, res) => {
     }
     const dup = await pool.query(
       `SELECT id FROM students
-        WHERE id_number = $1 AND id <> $2
+        WHERE ${studentIdNumberSql('id_number')} = $1 AND id <> $2
         LIMIT 1`,
-      [s.id_number, req.params.id]
+      [normalizeStudentIdNumber(s.id_number), req.params.id]
     );
     if (dup.rowCount) {
       return res.status(409).json({

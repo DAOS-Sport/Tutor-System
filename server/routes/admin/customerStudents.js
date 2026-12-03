@@ -14,13 +14,13 @@
  */
 const express = require('express');
 const { formatPlainDate } = require('../../utils/dateTime');
-const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource } = require('../../middlewares/requireResource');
-const { parseRocOrIso, courseTypeLabel, maskId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
+const { parseRocOrIso, courseTypeLabel, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
 const ragicWriteback = require('../../services/ragicWriteback');
 
 const router = express.Router();
@@ -183,14 +183,17 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-students'), asy
     const sets = [];
     const args = [];
     // 遮罩或原證號沿用資料庫的原值。
-    const submittedId = b.id_number === undefined || looksMasked(b.id_number)
-      ? undefined : normalizeStudentIdNumber(b.id_number);
-    const idNum = submittedId && submittedId === normalizeStudentIdNumber(before.id_number)
-      ? undefined : submittedId;
-    if (idNum && !isValidStudentIdNumber(idNum)) {
+    const submittedId = readEditedStudentId(b.id_number, before.id_number);
+    const oldId = normalizeStudentIdNumber(before.id_number);
+    if (submittedId === '' && oldId) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: `已填的${STUDENT_ID_LABEL}不可清空`, code: 'STUDENT_FIELDS_REQUIRED' });
+    }
+    if (submittedId && !isValidStudentIdNumber(submittedId)) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
     }
+    const idNum = submittedId === oldId && oldId ? undefined : submittedId;
     const blood = looksMasked(b.blood_type) ? undefined : b.blood_type;
     const allow = { name: b.name, gender: b.gender, id_number: idNum, blood_type: blood, student_code: b.student_code };
     for (const [col, val] of Object.entries(allow)) {

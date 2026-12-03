@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const { relationshipLabel, isRelationship, resolveDuplicate, ownerParentFor } = require('./familyRules');
 const { writeStudentAudit } = require('./studentAudit');
 const { normalizePhone } = require('./identityNormalizer');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 
 class FamilyError extends Error {
   constructor(code, message, status = 409) {
@@ -487,13 +488,13 @@ async function claimPendingForParent(c, { parentId, phone }) {
     `SELECT 1
        FROM students mine
        JOIN students other
-         ON UPPER(other.id_number) = UPPER(mine.id_number)
+         ON ${studentIdNumberSql('other.id_number')} = ${studentIdNumberSql('mine.id_number')}
         AND other.birth_date = mine.birth_date
         AND other.parent_id <> mine.parent_id
         AND COALESCE(other.is_active, TRUE)
        JOIN family_members fm ON fm.parent_id = other.parent_id AND fm.family_id = $2 AND fm.status = 'active'
       WHERE mine.parent_id = $1 AND COALESCE(mine.is_active, TRUE)
-        AND NULLIF(mine.id_number, '') IS NOT NULL AND mine.birth_date IS NOT NULL
+        AND ${studentIdNumberSql('mine.id_number')} <> '' AND mine.birth_date IS NOT NULL
       LIMIT 1`,
     [parentId, pending.family_id]
   );
@@ -526,10 +527,11 @@ async function resolveNewMemberDuplicates(c, { parentId, familyId, actor }) {
   const dups = await c.query(
     `SELECT mine.id AS mine_id, other.id AS other_id
        FROM students mine
-       JOIN students other ON other.id_number = mine.id_number AND other.parent_id <> mine.parent_id
+       JOIN students other ON ${studentIdNumberSql('other.id_number')} = ${studentIdNumberSql('mine.id_number')}
+        AND other.parent_id <> mine.parent_id
        JOIN family_members fm ON fm.parent_id = other.parent_id AND fm.family_id = $2 AND fm.status = 'active'
       WHERE mine.parent_id = $1 AND COALESCE(mine.is_active, TRUE) AND COALESCE(other.is_active, TRUE)
-        AND NULLIF(mine.id_number, '') IS NOT NULL`,
+        AND ${studentIdNumberSql('mine.id_number')} <> ''`,
     [parentId, familyId]
   );
   const decisions = [];

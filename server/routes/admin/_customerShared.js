@@ -1,6 +1,7 @@
 /**
  * 客戶資料管理 (Z01/Z02) 後端共用工具。
  */
+const { normalizeStudentIdNumber } = require('../../../client/shared/studentIdNumber.cjs');
 
 /**
  * 把生日字串轉成可寫入 Postgres DATE 的 ISO 'YYYY-MM-DD'，無法解析回 null。
@@ -44,6 +45,12 @@ function maskId(id) {
   if (value.length < 9) return '****';
   return `${value.slice(0, 3)}****${value.slice(-2)}`;
 }
+function readEditedStudentId(submitted, stored) {
+  if (submitted === undefined || (stored && (submitted === stored || submitted === maskId(stored)))) {
+    return undefined;
+  }
+  return normalizeStudentIdNumber(submitted);
+}
 function maskBlood(bt) {
   if (!bt) return '';
   return '••';
@@ -65,6 +72,6 @@ function auditReveal(req, kind, count) {
 const { diffChanges, writeStudentAudit, adminActorName } = require('../../services/studentAudit');
 
 module.exports = {
-  parseRocOrIso, courseTypeLabel, maskId, maskBlood, looksMasked, wantReveal, auditReveal,
+  parseRocOrIso, courseTypeLabel, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal,
   diffChanges, writeStudentAudit, adminActorName,
 };

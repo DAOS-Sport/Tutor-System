@@ -73,7 +73,7 @@ router.patch('/:id/draft', async (req, res) => {
     res.json({ ok: true, saved: true, ...result });
   } catch (err) {
     console.error('[admin/ragic-z03/draft]', err);
-    const status = err.code === 'STUDENT_ID_NUMBER_INVALID' ? 400
+    const status = ['STUDENT_ID_NUMBER_INVALID', 'STUDENT_FIELDS_REQUIRED'].includes(err.code) ? 400
       : err.code === 'STUDENT_ID_NUMBER_EXISTS' ? 409
       : err.code === 'RAGIC_TIMEOUT' ? 504
         : err.code ? 502 : 400;

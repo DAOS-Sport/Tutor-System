@@ -13,7 +13,7 @@ function load(names, extra = {}) {
 }
 test('whole family is validated before parent creation, including malformed ID and duplicate identity', async () => {
   let writes=0;
-  const ctx=load(['validateNewSourceStudent','createParentWithStudentsInRagic'],{
+  const ctx=load(['validateNewSourceStudent','getStudentByIdSpellings','createParentWithStudentsInRagic'],{
     _assertRealLineUidForZ01:uid=>uid, getStudentByIdNumber:async()=>null,
     ragicWriter:{createRecord:async()=>{writes++;}},
   });
@@ -26,7 +26,7 @@ test('whole family is validated before parent creation, including malformed ID a
 test('existing source student never leads to a second parent or failed lookup treated as absence', async () => {
   for(const lookup of [async()=>({_ragicId:'1'}),async()=>{throw Object.assign(Error('timeout'),{code:'RAGIC_TIMEOUT'});}]){
     let writes=0;
-    const ctx=load(['validateNewSourceStudent','createParentWithStudentsInRagic'],{_assertRealLineUidForZ01:uid=>uid,getStudentByIdNumber:lookup,ragicWriter:{createRecord:async()=>{writes++;}}});
+    const ctx=load(['validateNewSourceStudent','getStudentByIdSpellings','createParentWithStudentsInRagic'],{_assertRealLineUidForZ01:uid=>uid,getStudentByIdNumber:lookup,ragicWriter:{createRecord:async()=>{writes++;}}});
     await assert.rejects(ctx.createParentWithStudentsInRagic({parent:{phone:'fixture'},lineUid:'fixture',students:[{name:'child',birth_date:'2020-01-01',gender:'男',id_number:'A123456789'}]}));
     assert.equal(writes,0);
   }

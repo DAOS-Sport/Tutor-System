@@ -19,6 +19,14 @@ test('unqualified Ragic IDs do not override identity; qualified Z02 IDs still al
   assert.equal(matchFamilyStudent([child], { ...incoming, ragic_id_namespace: 'Z02' }).row, child);
 });
 
+test('same-name siblings are matched by their equivalent fullwidth or ASCII identifiers', () => {
+  const stored = { ...child, id_number: ' ＰＳ－００１ ７ ' };
+  const sibling = { ...child, id: 'sibling', id_number: 'PS-0018' };
+  const incoming = { ...identified, id_number: 'ps-0017' };
+  const batch = [incoming, { ...incoming, id_number: 'PS-0018' }];
+  assert.equal(matchFamilyStudent([stored, sibling], incoming, { batch }).row, stored);
+});
+
 for (const [label, patch] of [
   ['birthday', { birth_date: '2015-06-06' }],
   ['gender', { gender: '女' }],

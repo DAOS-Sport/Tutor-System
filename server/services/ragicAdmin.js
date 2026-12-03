@@ -24,7 +24,7 @@ const ragic = require('./ragic');
 const parentSync = require('./parentSync');
 const line = require('./line');
 const { maskPhone } = require('../utils/piiMask');
-const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { cleanVenueList } = require('./coachVenueScope');
 const { normalizePhone, normalizeStudentName, isCanonicalMobilePhone } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
@@ -3963,7 +3963,11 @@ async function saveZ03RecordDraft(id, payload = {}, adminUsername = null) {
           if (!Object.prototype.hasOwnProperty.call(student, field)) continue;
           if (field === 'id_number_raw') {
             const idNumber = normalizeStudentIdNumber(student[field]);
-            if (idNumber === normalizeStudentIdNumber(before.id_number_raw)) continue;
+            const oldId = normalizeStudentIdNumber(before.id_number_raw);
+            if (idNumber === oldId) continue;
+            if (!idNumber) {
+              throw Object.assign(new Error(`已填的${STUDENT_ID_LABEL}不可清空`), { code: 'STUDENT_FIELDS_REQUIRED' });
+            }
             if (idNumber && !isValidStudentIdNumber(idNumber)) {
               throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
             }

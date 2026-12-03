@@ -154,10 +154,20 @@ const cases = [
     assert.equal(students.s1.birth_date, '2019-04-04');
   }],
   ['編輯身分證送遮罩值 → 200，保留原值', async (srv) => {
-    const r = await patch(srv, { students: [{ ...s1Same, id_number: 'A1****789', name: '合成甲改' }] });
+    const r = await patch(srv, { students: [{ ...s1Same, id_number: 'A12****80', name: '合成甲改' }] });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(students.s1.id_number, 'A123456780');
     assert.equal(students.s1.name, '合成甲改');
+  }],
+  ['手輸的非原遮罩證號 → 400，整筆回滾', async (srv) => {
+    for (const id_number of ['A12****81', 'A12•4580']) {
+      const r = await patch(srv, { students: [{ ...s1Same, id_number, name: '合成甲改' }] });
+      assert.equal(r.status, 400);
+      assert.equal(r.json.code, 'STUDENT_ID_NUMBER_INVALID');
+      assert.equal(students.s1.id_number, 'A123456780');
+      assert.equal(wrote('UPDATE students SET'), false);
+    }
+    assert.ok(wrote('ROLLBACK'));
   }],
   ['既有舊格式證號原樣存回 → 200，保留原值', async (srv) => {
     const oldId = ' ＺＺ－Ｘ ';

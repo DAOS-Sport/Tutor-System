@@ -26,7 +26,7 @@ const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../m
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
 const { canUserAccess } = require('../../services/rolePermissions');
-const { parseRocOrIso, maskId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
+const { parseRocOrIso, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
 const ragicWriteback = require('../../services/ragicWriteback');
 const ragicWriter = require('../../services/ragicWriter');
 const ragic = require('../../services/ragic');
@@ -301,8 +301,6 @@ router.post('/:id/unbind-line', requireAdminAuth, requireResource('customer-pare
 // 缺了每晚備份會被拒收）；編輯時不准把已填的值清空。既有缺欄的舊學員照原樣存，不強迫補。
 const hasText = (v) => String(v ?? '').trim() !== '';
 // undefined＝沒送或送遮罩值（保留原值）；其餘去空白轉大寫，'' 代表清空。
-const readIdNumber = (s) => ((s.id_number === undefined || looksMasked(s.id_number))
-  ? undefined : normalizeStudentIdNumber(s.id_number));
 
 function studentInputError(s, before, bd, idNum) {
   const who = `學員「${String(s.name || '').trim() || '未命名'}」`;
@@ -389,8 +387,6 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
       for (const s of b.students) {
         if (!s) continue;
         const bd = parseRocOrIso(s.birth_date);
-        // 遮罩字串不得寫回真值（reveal 關閉時前端送回的是遮罩值）
-        let idNum = readIdNumber(s);
         const blood = looksMasked(s.blood_type) ? undefined : s.blood_type;
         if (s.id) {
           const hit = await client.query(
@@ -400,13 +396,14 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
           );
           if (hit.rowCount) {
             const before = hit.rows[0];
-            if (idNum && idNum === normalizeStudentIdNumber(before.id_number)) idNum = undefined;
+            const idNum = readEditedStudentId(s.id_number, before.id_number);
             const bad = studentInputError(s, before, bd, idNum);
             if (bad) {
               await client.query('ROLLBACK');
               return res.status(400).json(bad);
             }
-            // id_number/blood_type：被遮罩（touch=false）→ 保留原值；未遮罩→以新值寫入（空字串→NULL 清空）。
+            // 同一證號的有效等價寫法仍保留原字串。
+            const updateId = idNum !== undefined && idNum !== normalizeStudentIdNumber(before.id_number);
             const upd = await client.query(
               `UPDATE students SET name=$2, gender=NULLIF($3,''), birth_date=$4::date,
                      id_number  = CASE WHEN $5::boolean THEN NULLIF($6,'')  ELSE id_number  END,
@@ -414,7 +411,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
                      student_code=NULLIF($9,''), is_active=$10, last_synced_at=NULL, updated_at=NOW() WHERE id=$1
                RETURNING name, gender, birth_date, id_number, blood_type, student_code, is_active`,
               [s.id, s.name || '', s.gender || '', bd,
-               idNum !== undefined, idNum || '', blood !== undefined, blood || '',
+               updateId, idNum || '', blood !== undefined, blood || '',
                s.student_code || '', s.is_active !== false]
             );
             touchedStudentIds.push(s.id);
@@ -424,6 +421,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
           }
         }
         if (!String(s.name || '').trim()) continue; // 新列需有姓名才建
+        const idNum = readEditedStudentId(s.id_number);
         const bad = studentInputError(s, null, bd, idNum);
         if (bad) {
           await client.query('ROLLBACK');

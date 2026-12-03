@@ -12,7 +12,7 @@
 // 回傳 { row }、{ row, duplicate: true }、{ ambiguous: reason }（SAME_NAME_NO_ID 是原本就有的「同名多筆」）或 {}（沒有對上，要新建）。
 const { normalizeStudentName } = require('./identityNormalizer');
 
-const normalizeId = (value) => String(value || '').trim().toUpperCase();
+const { normalizeStudentIdNumber: normalizeId } = require('../../client/shared/studentIdNumber.cjs');
 
 function matchFamilyStudent(rows, incoming, { taken = new Map(), batch = [incoming], normalizeGender = (v) => v,
   ragicIdNamespace = incoming?.ragic_id_namespace } = {}) {

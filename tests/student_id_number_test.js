@@ -34,15 +34,16 @@ test('證號正規化及國民身分證檢查碼', () => {
 });
 
 test('團報可沿用同家庭舊證號，新證號仍須通過驗證', async () => {
+  const { normalizeStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
   const { resolveBoundStudents } = require('../server/routes/groupOrders').__test__;
   const submitted = { name: '合成學員', id_number: 'LEGACY' };
   const family = ['test-parent', 'test-family'];
-  const student = { id: 'test-student', name: submitted.name };
+  const student = { id: 'test-student', name: submitted.name, id_number: 'ＬＥ ＧＡＣＹ' };
   const client = {
     async query(sql, params) {
-      assert.match(sql, /id_number = \$2/);
+      assert.match(sql, /translate\(id_number,.*\) = \$2/);
       assert.deepEqual(params, [family, submitted.id_number]);
-      return { rows: [student] };
+      return { rows: normalizeStudentIdNumber(student.id_number) === params[1] ? [student] : [] };
     },
   };
   const result = await resolveBoundStudents(client, family[0], [], [submitted], family);
@@ -55,6 +56,7 @@ test('團報可沿用同家庭舊證號，新證號仍須通過驗證', async ()
 });
 
 test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {
+  const { normalizeStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
   const express = require(require.resolve('express', { paths: [path.join(__dirname, '../server')] }));
   process.env.JWT_SECRET = 'synthetic-student-format-test-secret';
   process.env.ALLOW_DEMO_LOGIN = '1';
@@ -64,8 +66,12 @@ test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {
   async function query(sql, params = []) {
     if (sql.includes('SELECT 1 FROM parents')) return { rowCount: 1 };
     if (sql.includes('FROM parents WHERE id')) return { rowCount: 1, rows: [parent] };
-    if (sql.includes('SELECT id, parent_id FROM students')) return { rowCount: 0, rows: [] };
-    if (sql.includes('id <> $2') || sql.includes('AND id_number = $2')) return { rowCount: 0, rows: [] };
+    if (sql.includes('SELECT id, parent_id FROM students') || sql.includes('id <> $2')) {
+      assert.match(sql, /translate\(id_number,.*\) = \$1/);
+      const rows = students.filter((student) => student.id !== params[1] && normalizeStudentIdNumber(student.id_number) === params[0]);
+      return { rowCount: rows.length, rows };
+    }
+    if (sql.includes('WHERE parent_id = $1 AND translate(id_number,')) return { rowCount: 0, rows: [] };
     if (sql.includes('FROM students') && sql.includes('WHERE id = $1')) {
       const rows = students.filter((student) => student.id === params[0]);
       return { rowCount: rows.length, rows };
@@ -75,7 +81,7 @@ test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {
     }
     if (sql.includes('INSERT INTO students')) {
       const [, name, id_number, birth_date, gender] = params;
-      const row = { id: 'student-test', name, id_number, birth_date, gender };
+      const row = { id: 'student-test', parent_id: parent.id, name, id_number, birth_date, gender };
       students.push(row);
       return { rowCount: 1, rows: [row] };
     }
@@ -112,6 +118,14 @@ test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {
     const created = await send('POST', '', '　ｔｅｓｔ － ００１　');
     assert.equal(created.status, 201, await created.text());
     assert.equal(students[0].id_number, 'TEST-001');
+    students[0].id_number = 'ＴＥＳＴ－００ １';
+    assert.equal((await send('POST', '', 'test-001')).status, 201);
+    assert.equal(students.length, 1);
+    assert.equal(students[0].id_number, 'ＴＥＳＴ－００ １');
+    students.push({ id: 'other-student', parent_id: 'other-parent', id_number: 'Ｚ９００ ０００００９' });
+    assert.equal((await send('PATCH', '/student-test', 'z900000009')).status, 409);
+    assert.equal(students[0].id_number, 'ＴＥＳＴ－００ １');
+    students.pop();
     assert.equal((await send('PATCH', '/student-test', 'z900000009')).status, 200);
     assert.equal(students[0].id_number, 'Z900000009');
     assert.equal((await send('PATCH', '/student-test', 'TEST-PASSPORT-0000001')).status, 400);

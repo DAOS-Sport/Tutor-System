@@ -27,6 +27,7 @@ const familyScope = require('../services/familyScope');
 const { requireParent, optionalParent } = require('../middlewares/parentAuth');
 const { maskName, maskNames } = require('../utils/piiMask');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const ragicWriteback = require('../services/ragicWriteback');
 const line = require('../services/line');
 const promotions = require('../services/promotions');
@@ -176,7 +177,7 @@ async function resolveBoundStudents(client, parentId, studentIds, newStudents, f
     if (s.id_number) {
       const m = await client.query(
         `SELECT id, name FROM students
-          WHERE parent_id::text = ANY($1::text[]) AND id_number = $2 AND COALESCE(is_active, TRUE) = TRUE
+          WHERE parent_id::text = ANY($1::text[]) AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE
           LIMIT 1`,
         [scopeIds, s.id_number]
       );
