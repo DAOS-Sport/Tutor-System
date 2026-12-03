@@ -36,9 +36,9 @@ test('證號正規化及國民身分證檢查碼', () => {
 test('團報可沿用同家庭舊證號，新證號仍須通過驗證', async () => {
   const { normalizeStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
   const { resolveBoundStudents } = require('../server/routes/groupOrders').__test__;
-  const submitted = { name: '合成學員', id_number: 'LEGACY' };
+  const submitted = { name: '合成學員', birth_date: '2020-02-03', id_number: 'LEGACY' };
   const family = ['test-parent', 'test-family'];
-  const student = { id: 'test-student', name: submitted.name, id_number: 'ＬＥ ＧＡＣＹ' };
+  const student = { id: 'test-student', name: submitted.name, birth_date: submitted.birth_date, id_number: 'ＬＥ ＧＡＣＹ' };
   const client = {
     async query(sql, params) {
       assert.match(sql, /translate\(id_number,.*\) = \$2/);
@@ -49,10 +49,29 @@ test('團報可沿用同家庭舊證號，新證號仍須通過驗證', async ()
   const result = await resolveBoundStudents(client, family[0], [], [submitted], family);
   assert.deepEqual(result.ids, [student.id]);
   assert.deepEqual(result.createdForRagic, []);
+  await assert.rejects(resolveBoundStudents(client, family[0], [], [{ ...submitted, birth_date: '' }], family),
+    { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
   await assert.rejects(
     resolveBoundStudents({ query: async () => ({ rows: [] }) }, family[0], [], [submitted], family),
     { code: 'STUDENT_ID_NUMBER_INVALID' },
   );
+});
+
+test('團報的同號學員須由姓名及生日唯一確認，與資料回傳順序無關', async () => {
+  const { resolveBoundStudents } = require('../server/routes/groupOrders').__test__;
+  const candidate = { id: 'selected', name: '合成相符', birth_date: '2020-02-03' };
+  const other = { id: 'other', name: '合成另一位', birth_date: '2020-02-03' };
+  const submitted = { ...candidate, id_number: 'FIX-1081' };
+  for (const rows of [[candidate, other], [other, candidate]]) {
+    const client = { query: async (sql) => {
+      assert.match(sql, /translate\(id_number,/);
+      assert.doesNotMatch(sql, /LIMIT 1/);
+      return { rows };
+    } };
+    assert.deepEqual((await resolveBoundStudents(client, 'parent', [], [submitted])).ids, [candidate.id]);
+    await assert.rejects(resolveBoundStudents(client, 'parent', [], [{ ...submitted, birth_date: '2020-02-04' }]),
+      { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+  }
 });
 
 test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {

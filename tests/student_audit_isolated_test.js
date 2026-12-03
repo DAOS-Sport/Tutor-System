@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { Client } = require('../server/node_modules/pg');
 const audit = require('../server/services/studentAudit');
 const { normalizeStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
+const { isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../client/shared/studentIdNumber.cjs');
 const { studentIdNumberSql } = require('../server/utils/studentIdNumberSql');
 
 function extract(file, name) {
@@ -39,7 +40,7 @@ async function main() {
         action text, by_user text, by_role text, changes jsonb, note text);`);
     const parentId = crypto.randomUUID();
     await db.query('INSERT INTO parents(id) VALUES ($1)', [parentId]);
-    const context = { ...audit, normalizeStudentIdNumber, studentIdNumberSql,
+    const context = { ...audit, normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR, studentIdNumberSql,
       studentAuditParentActor: audit.parentActor, pool: { connect: async () => ({ query: db.query.bind(db), release() {} }) },
       normalizeStudentName: value => String(value || '').trim(), Z03ClaimError: Error,
       ragic: { normalizeGender: value => value }, console: { warn() {} }, BindConflictError: Error,
@@ -54,7 +55,7 @@ async function main() {
     ]) vm.runInContext(extract(file, name), context);
 
     // The actual parent mirror entrypoint owns its transaction and rollback.
-    const student = { name: 'isolated child', id_number: 'ISOLATED-ID', birth_date: '2010-01-02', gender: '男' };
+    const student = { name: 'isolated child', id_number: 'CASE-7301', birth_date: '2010-01-02', gender: '男' };
     const id = await context.persistStudentMirrorAfterRagic({ parentId, student });
     let logs = (await db.query('SELECT * FROM student_audit_logs ORDER BY id')).rows;
     assert.equal(logs.length, 1); assertions++;
@@ -63,7 +64,7 @@ async function main() {
     assert.deepEqual(logs[0].changes.name, { before: null, after: student.name }); assertions++;
     assert.ok(logs[0].at instanceof Date); assertions++;
     // Retried refresh is not another creation or a fake edit event.
-    const legacy = 'ＩＳＯＬＡＴＥＤ－Ｉ Ｄ';
+    const legacy = 'ＣＡＳＥ－７３ ０１';
     await db.query('UPDATE students SET id_number=$2 WHERE id=$1', [id, legacy]);
     assert.equal(await context.persistStudentMirrorAfterRagic({ parentId, student }), id); assertions++;
     assert.equal((await db.query('SELECT id_number FROM students WHERE id=$1', [id])).rows[0].id_number, legacy); assertions++;
@@ -74,8 +75,8 @@ async function main() {
 
     // A real SQL audit failure must roll back both a create and an edit.
     await db.query("ALTER TABLE student_audit_logs ADD CONSTRAINT reject_audit CHECK (note <> 'parent-student-mirror') NOT VALID");
-    await assert.rejects(context.persistStudentMirrorAfterRagic({ parentId, student: { ...student, id_number: 'FAIL-CREATE', name: 'must rollback' } }), { code: '23514' }); assertions++;
-    assert.equal((await db.query("SELECT id FROM students WHERE id_number = 'FAIL-CREATE'")).rowCount, 0); assertions++;
+    await assert.rejects(context.persistStudentMirrorAfterRagic({ parentId, student: { ...student, id_number: 'FAIL-CREATE-7', name: 'must rollback' } }), { code: '23514' }); assertions++;
+    assert.equal((await db.query("SELECT id FROM students WHERE id_number = 'FAIL-CREATE-7'")).rowCount, 0); assertions++;
     await assert.rejects(context.persistStudentMirrorAfterRagic({ parentId, studentId: id, student: { ...student, name: 'must rollback edit' } }), { code: '23514' }); assertions++;
     assert.equal((await db.query('SELECT name FROM students WHERE id=$1', [id])).rows[0].name, 'edited child'); assertions++;
     assert.equal(Number((await db.query('SELECT count(*) FROM student_audit_logs')).rows[0].count), 2); assertions++;
@@ -107,7 +108,7 @@ async function main() {
     assert.equal((await db.query('SELECT ragic_record_id FROM students WHERE id=$1', [linked.id])).rows[0].ragic_record_id, 'old-link'); assertions++;
     assert.equal((await db.query('SELECT id FROM student_audit_logs WHERE student_id=$1', [linked.id])).rowCount, 0); assertions++;
 
-    const mirrorId = await context.persistStudentMirrorAfterRagic({ parentId, student: { ...student, id_number: 'LINK-MIRROR' }, sync: { z02: { ragicRecordId: 'old-link' } } });
+    const mirrorId = await context.persistStudentMirrorAfterRagic({ parentId, student: { ...student, id_number: 'LINK-MIRROR-7' }, sync: { z02: { ragicRecordId: 'old-link' } } });
     const mirrorLinkAudit = (await db.query('SELECT * FROM student_audit_logs WHERE student_id=$1', [linked.id])).rows[0];
     assert.equal(mirrorLinkAudit.by_role, 'system'); assertions++;
     assert.deepEqual(mirrorLinkAudit.changes.ragic_record_id, { before: 'old-link', after: null }); assertions++;

@@ -3,7 +3,7 @@
 //   G1 重現 10/20 案例：這戶已因打錯字被鎖成人工審核、登記有兩筆同名學員；家長填對名字 → 綁定
 //   G2 姓名只差一字（林語桐／林語彤）→ 綁定，本地學員用登記的姓名，留下 PASSED_NEAR 紀錄
 //   G3 姓名完全不對 → 擋下（CLAIM_VERIFICATION_FAILED），這戶不被鎖，留下 FAILED 紀錄
-//   G4 姓名不對但已存舊證號相同 → 綁定，留下 PASSED_ID 紀錄。不相同的錯檢查碼仍擋下
+//   G4 舊號需同名確認；有效、唯一相符的證號可留下 PASSED_ID，等價多筆不猜
 //   G5 同一個 LINE 帳號 30 分鐘內錯 5 次 → 第 6 次就算填對也冷靜（429）；別的 LINE 帳號照常
 //   G6 櫃台手動轉人工（ADMIN_DISMISSED）的照樣擋
 //   G7 兩個字的姓名只差一字 → 不算（不然只要知道手機＋姓氏就能過）
@@ -194,7 +194,7 @@ async function cleanup() {
       assert.equal(again.status, 200, JSON.stringify(again.body));
     });
 
-    await t('G4 姓名不對但已存舊證號相同：綁定、留 PASSED_ID', async () => {
+    await t('G4 無效舊號不能單獨認領，姓名相符仍可核對原值', async () => {
       const f = await family('D', { students: [{ name: '林小樂', id: 'A100000002' }] });
       const asUid = uid();
       const invalid = await claim(f, '林曉樂樂', { student_id_number: 'a100000003' }, asUid);
@@ -202,10 +202,30 @@ async function cleanup() {
       assert.equal(invalid.body.code, 'STUDENT_ID_NUMBER_INVALID');
       assert.deepEqual(await kids(f), []);
 
-      const r = await claim(f, '林曉樂樂', { student_id_number: 'a100000002' }, asUid);
+      const byLegacyId = await claim(f, '林曉樂樂', { student_id_number: 'a100000002' }, asUid);
+      assert.equal(byLegacyId.status, 400, JSON.stringify(byLegacyId.body));
+      assert.deepEqual(await kids(f), []);
+      const r = await claim(f, '林小樂', { student_id_number: 'a100000002' }, asUid);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['林小樂']);
-      assert.deepEqual((await attempts(f)).map((a) => a.outcome), ['FAILED', 'PASSED_ID']);
+      assert.deepEqual((await attempts(f)).map((a) => a.outcome), ['FAILED', 'FAILED', 'PASSED_EXACT']);
+    });
+
+    await t('G4a 有效且唯一相符的證號才可單獨認領', async () => {
+      const f = await family('D-valid', { students: [{ name: '林小樂', id: 'Ｒ２－ＣＬＡＩＭ－１８' }] });
+      const r = await claim(f, '林曉樂樂', { student_id_number: 'r2-claim-18' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual((await attempts(f)).map((a) => a.outcome), ['PASSED_ID']);
+    });
+
+    await t('G4b 有效證號命中兩筆等價登記不能綁定', async () => {
+      const f = await family('D-dupe', { students: [
+        { name: '林小樂', id: 'R2-CLAIM-19' }, { name: '林小晴', id: 'Ｒ２－ＣＬＡＩＭ－１ ９' },
+      ] });
+      const r = await claim(f, '林小樂', { student_id_number: 'R2-CLAIM-19' });
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.equal(r.body.reason, 'AMBIGUOUS_STUDENT_MATCH');
+      assert.deepEqual(await kids(f), []);
     });
 
     await t('G5 同一個 LINE 帳號錯 5 次就冷靜；別的 LINE 帳號照常', async () => {
@@ -495,8 +515,12 @@ async function cleanup() {
       assert.deepEqual(await appended(f), []);
       const links = (await pool.query(
         `SELECT count(*) FILTER (WHERE canonical_student_id IS NULL)::int AS unlinked, count(DISTINCT canonical_student_id)::int AS kids
-           FROM ragic_z03_students WHERE z03_record_id=$1`, [f.id])).rows[0];
+           FROM ragic_z03_students WHERE z03_record_id=$1 AND present_in_latest_payload IS NOT FALSE`, [f.id])).rows[0];
       assert.deepEqual(links, { unlinked: 0, kids: 2 });
+      const oldLinks = (await pool.query(
+        `SELECT count(*)::int AS linked FROM ragic_z03_students
+          WHERE z03_record_id=$1 AND present_in_latest_payload IS FALSE AND canonical_student_id IS NOT NULL`, [f.id])).rows[0];
+      assert.equal(oldLinks.linked, 0);
     });
 
     await t('G19 [已登記的放第一位, 完全新的孩子]：兩位都建、新孩子送 Ragic', async () => {
@@ -554,7 +578,7 @@ async function cleanup() {
       assert.deepEqual(await guessCounts(f), [2]);
     });
 
-    await t('G24 多筆來源分不出主檔：已登記的連結、新孩子回傳已忽略', async () => {
+    await t('G24 多筆來源有同一證號但無法確認主檔：保留來源、整筆註冊不寫', async () => {
       const f = await family('V', { students: [{ name: '溫小一', id: 'L100000180' }] });
       const twinId = `ZZGATEV2${suffix}`;
       made.sources.push(twinId);
@@ -569,10 +593,10 @@ async function cleanup() {
         `INSERT INTO ragic_z01_shadow(ragic_record_id,raw_data,fetched_at,last_seen_at,present_in_latest_pull) VALUES ($1,$2::jsonb,NOW(),NOW(),TRUE)`,
         [twinId, JSON.stringify({ ...shadows.get(f.phone), _ragicId: twinId })]);
       const r = await register(f, [kid('溫小一', 'L100000180'), kid('溫小二', 'L200000191')]);
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(r.body.sync_state, 'DATA_RECONCILIATION_PENDING');
-      assert.deepEqual(await kids(f), ['溫小一']);
-      assert.deepEqual(r.body.ignored_students, ['溫小二']);
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.equal(r.body.reason, 'AMBIGUOUS_STUDENT_MATCH');
+      assert.deepEqual(await kids(f), []);
+      assert.deepEqual(await appended(f), []);
     });
 
     await t('G25 其餘學員靠身分證比對也只看 Ragic 還在的學員：對到已移除的那位就當新孩子', async () => {

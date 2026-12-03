@@ -12,7 +12,7 @@
 // 回傳 { row }、{ row, duplicate: true }、{ ambiguous: reason }（SAME_NAME_NO_ID 是原本就有的「同名多筆」）或 {}（沒有對上，要新建）。
 const { normalizeStudentName } = require('./identityNormalizer');
 
-const { normalizeStudentIdNumber: normalizeId } = require('../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber: normalizeId, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 function matchFamilyStudent(rows, incoming, { taken = new Map(), batch = [incoming], normalizeGender = (v) => v,
   ragicIdNamespace = incoming?.ragic_id_namespace } = {}) {
@@ -38,20 +38,20 @@ function matchFamilyStudent(rows, incoming, { taken = new Map(), batch = [incomi
     if (byRagicId) return id && rowId && rowId !== id && taken.has(byRagicId.id)
       ? { ambiguous: 'RAGIC_ID_TAKEN' } : repeated(byRagicId, 'RAGIC_ID_TAKEN');
   }
-  if (!id) {
+  if (!isValidStudentIdNumber(id)) {
     const named = rows.filter(sameName);
     if (named.length > 1) return { ambiguous: 'SAME_NAME_NO_ID' };
     return named.length ? repeated(named[0], 'SAME_NAME_CONFLICTING_DATA') : {};
   }
-  const free = rows.filter((row) => !taken.has(row.id));
-  const byIdNamed = rows.filter((row) => normalizeId(row.id_number) === id && sameName(row));
-  const byIdNamedFree = byIdNamed.filter((row) => !taken.has(row.id));
-  if (byIdNamedFree.length > 1) return { ambiguous: 'SAME_ID_SAME_NAME' };
-  if (byIdNamedFree.length === 1) return { row: byIdNamedFree[0] };
-  if (byIdNamed.length) {
-    return repeated(byIdNamed[0], 'SAME_ID_CONFLICTING_DATA');
+  if (batch.some((other) => other !== incoming && normalizeId(other.id_number) === id)) {
+    return { ambiguous: 'SAME_ID_MULTIPLE_SOURCE_ROWS' };
   }
-  if (free.some((row) => normalizeId(row.id_number) === id)) return { ambiguous: 'ID_NAME_MISMATCH' };
+  const free = rows.filter((row) => !taken.has(row.id));
+  const byId = rows.filter((row) => normalizeId(row.id_number) === id);
+  if (byId.length > 1) return { ambiguous: 'SAME_ID_SAME_NAME' };
+  if (byId.length === 1) {
+    return sameName(byId[0]) ? repeated(byId[0], 'SAME_ID_CONFLICTING_DATA') : { ambiguous: 'ID_NAME_MISMATCH' };
+  }
   const named = free.filter(sameName);
   const withoutId = named.filter((row) => !normalizeId(row.id_number));
   if (withoutId.length) {
@@ -59,11 +59,12 @@ function matchFamilyStudent(rows, incoming, { taken = new Map(), batch = [incomi
     const onFile = (otherId) => rows.some((row) => sameName(row) && normalizeId(row.id_number) === otherId);
     const sibling = batch.some((other) => {
       const otherId = normalizeId(other.id_number);
-      return other !== incoming && normalizeStudentName(other.name) === name && otherId && otherId !== id && !onFile(otherId);
+      return other !== incoming && normalizeStudentName(other.name) === name && isValidStudentIdNumber(otherId)
+        && otherId !== id && !onFile(otherId);
     });
     return withoutId.length === 1 && !sibling ? { row: withoutId[0] } : { ambiguous: 'SAME_NAME_UNKNOWN_ID' };
   }
-  const batchIds = new Set(batch.map((other) => normalizeId(other.id_number)).filter(Boolean));
+  const batchIds = new Set(batch.map((other) => normalizeId(other.id_number)).filter(isValidStudentIdNumber));
   const corrected = named.filter((row) => !batchIds.has(normalizeId(row.id_number)));
   if (corrected.length > 1) return { ambiguous: 'SAME_NAME_ID_CORRECTED' };
   if (corrected.length === 1) return { row: corrected[0] };
@@ -72,6 +73,6 @@ function matchFamilyStudent(rows, incoming, { taken = new Map(), batch = [incomi
 
 // 先處理帶身分證的，再處理沒身分證的：同一個孩子一筆有、一筆沒有身分證時，不會被當成兩位。
 const withIdFirst = (students) => [...(students || [])]
-  .sort((a, b) => Number(!normalizeId(a?.id_number)) - Number(!normalizeId(b?.id_number)));
+  .sort((a, b) => Number(!isValidStudentIdNumber(normalizeId(a?.id_number))) - Number(!isValidStudentIdNumber(normalizeId(b?.id_number))));
 
 module.exports = { matchFamilyStudent, withIdFirst };

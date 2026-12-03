@@ -176,14 +176,23 @@ async function resolveBoundStudents(client, parentId, studentIds, newStudents, f
     let matched = null;
     if (s.id_number) {
       const m = await client.query(
-        `SELECT id, name FROM students
-          WHERE parent_id::text = ANY($1::text[]) AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE
-          LIMIT 1`,
+        `SELECT id, name, to_char(birth_date, 'YYYY-MM-DD') AS birth_date FROM students
+          WHERE parent_id::text = ANY($1::text[]) AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE`,
         [scopeIds, s.id_number]
       );
-      matched = m.rows[0] || null;
-      // 同一證號已在家庭內時沿用既有學員；其餘證號須通過格式檢查。
-      if (!matched && !isValidStudentIdNumber(s.id_number)) {
+      const valid = isValidStudentIdNumber(s.id_number);
+      if (valid && m.rows.length === 1) {
+        matched = m.rows[0];
+      } else if (m.rows.length) {
+        const confirmed = m.rows.filter((row) => s.birth_date && row.birth_date === s.birth_date
+          && String(row.name || '').trim() === s.name);
+        if (confirmed.length !== 1) {
+          throw Object.assign(new Error('無法確認是哪一筆學員資料，請核對姓名及生日，或聯絡櫃台協助。'),
+            { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+        }
+        matched = confirmed[0];
+      }
+      if (!matched && !valid) {
         throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
       }
     }

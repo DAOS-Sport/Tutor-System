@@ -3,6 +3,8 @@ const ragic = require('./ragic');
 const parentSync = require('./parentSync');
 const ragicAdmin = require('./ragicAdmin');
 const { maskPhone } = require('../utils/piiMask');
+const { normalizeStudentName } = require('./identityNormalizer');
+const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 class ParentRefreshError extends Error {
   constructor(code, message, http = 500, details = null) {
@@ -72,27 +74,27 @@ function assertZ01Complete(mapped, opts = {}) {
   }
 }
 
-function _studentKey(student) {
-  const idNum = String(student?.id_number || '').trim().toUpperCase();
-  if (idNum) return `id:${idNum}`;
-  const rid = String(student?.ragic_record_id || '').trim();
-  if (rid) return `rid:${student.ragic_id_namespace || 'Z02'}:${rid}`;
-  return `name:${String(student?.name || '').trim()}|birth:${String(student?.birth_date || '').slice(0, 10)}`;
+function _uniqueStudentsById(rows) {
+  const byId = new Map();
+  for (const student of rows) {
+    const id = normalizeStudentIdNumber(student.id_number);
+    if (isValidStudentIdNumber(id)) byId.set(id, byId.has(id) ? null : student);
+  }
+  return byId;
 }
 
-function _mergeStudents(...lists) {
-  const out = [];
-  const seen = new Set();
-  for (const list of lists) {
-    for (const s of list || []) {
-      if (!s?.name) continue;
-      const key = _studentKey(s);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(s);
-    }
-  }
-  return out;
+function _mergeStudents(z02Students, z01Students) {
+  const primary = (z02Students || []).filter((student) => student?.name);
+  const linked = (z01Students || []).filter((student) => student?.name);
+  const primaryIds = _uniqueStudentsById(primary);
+  const linkedIds = _uniqueStudentsById(linked);
+  return [...primary, ...linked.filter((row) => {
+    const id = normalizeStudentIdNumber(row.id_number);
+    const other = primaryIds.get(id);
+    if (!other || linkedIds.get(id) !== row) return true;
+    const differentBirth = row.birth_date && other.birth_date && row.birth_date !== other.birth_date;
+    return differentBirth || normalizeStudentName(row.name) !== normalizeStudentName(other.name);
+  })];
 }
 
 async function _lookupZ01({ lineUid, phone }) {

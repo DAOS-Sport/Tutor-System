@@ -19,7 +19,7 @@ const { pool } = require('../models/db');
 const { writeStudentAudit, diffChanges } = require('./studentAudit');
 const ragic = require('./ragic');
 const { maskName, maskPhone } = require('../utils/piiMask');
-const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 const { normalizePhone, normalizeStudentName } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
 const { createParentIdentityBackofficeTask } = require('./parentIdentityBackoffice');
@@ -399,6 +399,10 @@ async function upsertLocalStudents(client, parentId, students, { authoritative =
       throw new BindConflictError('DATA_RECONCILIATION_PENDING', '同一家庭內學員姓名精準命中多筆');
     }
     if (verdict.ambiguous) {
+      const identity = normalizeStudentIdNumber(s.id_number);
+      if (identity) {
+        reviewCandidateIds.push(...familyRows.filter((row) => normalizeStudentIdNumber(row.id_number) === identity).map((row) => row.id));
+      }
       console.warn('[parent-sync] 學員對不出是哪一位（%s），略過待人工整理 (parent=%s, name=%s)',
         verdict.ambiguous, parentId, maskName(s.name));
       await createParentIdentityBackofficeTask({
@@ -762,12 +766,13 @@ function _normalizeStudentName(v) {
 function classifyStudentClaim(ragicStudents, claim) {
   const name = String(claim?.student_name || claim?.name || '').trim();
   const id   = normalizeStudentIdNumber(claim?.id_number);
-  if (!name || !id) return 'mismatch';
-  const byName = (ragicStudents || []).find((s) => _normalizeStudentName(s.name) === _normalizeStudentName(name));
-  if (!byName) return 'not_on_file';
-  const ragicId = normalizeStudentIdNumber(byName.id_number);
-  if (!ragicId) return 'no_id_on_file';
-  return ragicId === id ? 'matched' : 'mismatch';
+  if (!name || !isValidStudentIdNumber(id)) return 'mismatch';
+  const rows = ragicStudents || [];
+  const byName = rows.filter((s) => _normalizeStudentName(s.name) === _normalizeStudentName(name));
+  if (!byName.length) return 'not_on_file';
+  const matches = rows.filter((s) => normalizeStudentIdNumber(s.id_number) === id);
+  if (matches.length === 1 && byName.includes(matches[0])) return 'matched';
+  return byName.length === 1 && !normalizeStudentIdNumber(byName[0].id_number) ? 'no_id_on_file' : 'mismatch';
 }
 
 /**

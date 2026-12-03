@@ -17,7 +17,7 @@
  *        同時只能有一筆審核中。
  */
 const express = require('express');
-const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const { pool } = require('../models/db');
 const { requireParent } = require('../middlewares/parentAuth');
@@ -221,15 +221,15 @@ router.post('/requests', async (req, res) => {
     }
     // 我名下跟這個孩子同一個身分證的那份（重複登記）→ 核准時依 §9 處理
     const targetIdNumber = normalizeStudentIdNumber(target.id_number);
-    const dup = targetIdNumber
+    const dup = isValidStudentIdNumber(targetIdNumber)
       ? await client.query(
-        `SELECT id FROM students WHERE parent_id = $1 AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`,
+        `SELECT id FROM students WHERE parent_id = $1 AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE`,
         [req.parent.id, targetIdNumber])
       : { rows: [] };
     const ins = await client.query(
       `INSERT INTO family_join_requests (applicant_parent_id, target_student_id, duplicate_student_id, relationship, note)
        VALUES ($1, $2, $3, $4, $5) RETURNING id, status, created_at`,
-      [req.parent.id, target.id, dup.rows[0]?.id || null, relationship, note]
+      [req.parent.id, target.id, dup.rows.length === 1 ? dup.rows[0].id : null, relationship, note]
     );
     request = ins.rows[0];
     await client.query('COMMIT');

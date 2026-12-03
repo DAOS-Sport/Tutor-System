@@ -17,6 +17,7 @@ const {
 } = require('./parentRegistrationProfile');
 const { matchStudent } = require('./claimStudentMatcher');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const claimAttempts = require('./claimAttempts');
 
 const CLAIM_MISMATCH_MESSAGE = '學員資料與登記資料不符：請確認學員姓名，或填寫學員證號後再試；仍無法通過請洽櫃台協助。';
@@ -43,6 +44,12 @@ function _sameNameIdConflict(rows, idNumber) {
   const ids = (list) => list.map((r) => normalizeStudentIdNumber(r.id_number)).filter(Boolean);
   if (!id || ids(rows).includes(id)) return false;
   return ids(rows.filter((r) => _fuzzyEligible(r.row))).length > 0;
+}
+
+function _eligibleIdMatches(rows, idNumber) {
+  const id = normalizeStudentIdNumber(idNumber);
+  if (!isValidStudentIdNumber(id)) return [];
+  return rows.filter((row) => _fuzzyEligible(row) && normalizeStudentIdNumber(row.id_number_raw) === id);
 }
 
 // 註冊頁一次最多填 MAX_PREBUILT_CLAIM_STUDENTS 位學員，填了幾位就算猜了幾次。照 claimZ03Identity 的順序（同名 → 身分證 → 只差一字）
@@ -91,9 +98,12 @@ function _classifyExtraStudents(childRows, primaryRows, students, primaryName = 
   const taken = new Set(primaryRows.map((row) => row.id));
   const verdicts = students.map((s) => {
     const sameName = candidates.filter((c) => normalizeStudentName(c.name) === normalizeStudentName(s.name));
+    const idMatches = _eligibleIdMatches(childRows, s.id_number);
+    if (idMatches.length > 1) return { conflict: true };
     if (!sameName.length) return matchStudent(fuzzy, s, { allowNear: false });
     if (_sameNameIdConflict(sameName, s.id_number)) return { newChild: String(sameName[0].name || '').trim() };
-    return { method: 'EXACT', candidates: sameName };
+    const confirmed = sameName.find((candidate) => candidate.row === idMatches[0]);
+    return { method: 'EXACT', candidates: confirmed ? [confirmed] : sameName };
   });
   const linked = [];
   for (const v of verdicts) {
@@ -180,12 +190,18 @@ async function _applyAllowlistedLocalProfile(client, parent, parentProfile = {},
 // 多半就是登記的那位（例如舊系統預建、只有姓名），不能拿來沿用，要另建。
 async function _insertOrReuseStudent(client, parentId, studentInput, { reuseWithoutId = true } = {}) {
   const normalized = normalizeStudentName(studentInput?.name);
-  const submittedId = String(studentInput?.id_number || '').trim().toUpperCase();
+  const submittedId = normalizeStudentIdNumber(studentInput?.id_number);
   // 身分證為主（Owner 2026-10-20）：同名但身分證不同是另一個孩子，不沿用那一筆。
-  const existing = (await client.query(
+  const { rows } = await client.query(
     `SELECT * FROM students WHERE parent_id=$1 ORDER BY created_at,id FOR UPDATE`, [parentId]
-  )).rows.filter((row) => normalizeStudentName(row.name) === normalized
-    && !(submittedId && row.id_number && String(row.id_number).trim().toUpperCase() !== submittedId)
+  );
+  const byId = isValidStudentIdNumber(submittedId)
+    ? rows.filter((row) => normalizeStudentIdNumber(row.id_number) === submittedId) : [];
+  if (byId.length > 1 || (byId.length === 1 && normalizeStudentName(byId[0].name) !== normalized)) {
+    throw new Z03ClaimError('DATA_RECONCILIATION_PENDING', '學員證號無法唯一確認，請聯絡櫃台', 409);
+  }
+  const existing = byId.length ? byId : rows.filter((row) => normalizeStudentName(row.name) === normalized
+    && !(submittedId && row.id_number && normalizeStudentIdNumber(row.id_number) !== submittedId)
     && (reuseWithoutId || String(row.id_number || '').trim()));
   if (existing.length > 1) {
     throw new Z03ClaimError('DATA_RECONCILIATION_PENDING', 'canonical family 內同名 student 命中多筆', 409);
@@ -197,7 +213,7 @@ async function _insertOrReuseStudent(client, parentId, studentInput, { reuseWith
      VALUES ($1,$2,$3::date,NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),TRUE,NULL)
      RETURNING *`,
     [parentId, String(studentInput?.name || '').trim(), _safeDate(studentInput?.birth_date),
-     studentInput?.gender || '', String(studentInput?.id_number || '').trim().toUpperCase(),
+     studentInput?.gender || '', isValidStudentIdNumber(submittedId) ? submittedId : '',
      studentInput?.blood_type || '', studentInput?.student_code || '']
   )).rows[0];
   await writeStudentAudit(client, student.id, 'create', parentActor(parentId, 'identity-registration-append'));
@@ -206,6 +222,7 @@ async function _insertOrReuseStudent(client, parentId, studentInput, { reuseWith
 
 // 本地已有的學員只補空白欄位（不覆蓋）；身分證不和同戶其他學員重複才補。
 async function _fillBlankStudentFields(client, parentId, student, input, note) {
+  const id = normalizeStudentIdNumber(input.id_number);
   const filled = (await client.query(
     `UPDATE students
         SET birth_date=COALESCE(birth_date,$2::date),
@@ -213,13 +230,13 @@ async function _fillBlankStudentFields(client, parentId, student, input, note) {
             blood_type=COALESCE(NULLIF(blood_type,''),NULLIF($4,'')),
             id_number=CASE WHEN NULLIF(id_number,'') IS NULL AND NULLIF($5,'') IS NOT NULL
                             AND NOT EXISTS (SELECT 1 FROM students x
-                                             WHERE x.parent_id=students.parent_id AND x.id_number=$5 AND x.id<>students.id)
+                                             WHERE x.parent_id=students.parent_id AND ${studentIdNumberSql('x.id_number')}=$5 AND x.id<>students.id)
                            THEN $5 ELSE id_number END,
             updated_at=NOW()
       WHERE id=$1
       RETURNING *`,
     [student.id, _safeDate(input.birth_date), input.gender || '',
-     input.blood_type || '', String(input.id_number || '').trim().toUpperCase()]
+     input.blood_type || '', isValidStudentIdNumber(id) ? id : '']
   )).rows[0];
   await writeStudentAudit(client, filled.id, 'edit', {
     ...parentActor(parentId, note), changes: diffChanges(student, filled),
@@ -265,8 +282,8 @@ async function _attachExtraStudents(client, parentId, extras, { canAppend }) {
     // 沿用的本地學員還不在 Ragic（例如舊系統預建、只有姓名）：補上這次填的資料，以本地合併後的值送 Ragic
     // （同預建認領：送原始值的話，之後 Ragic→本地同步會反過來蓋掉本地）。身分證補不進去（同戶已有人用）就不送。
     const filled = await _fillBlankStudentFields(client, parentId, student, input, 'identity-registration-append-fill');
-    const wantedId = String(input.id_number || '').trim().toUpperCase();
-    if (wantedId && String(filled.id_number || '').trim().toUpperCase() !== wantedId) {
+    const wantedId = normalizeStudentIdNumber(input.id_number);
+    if (wantedId && normalizeStudentIdNumber(filled.id_number) !== wantedId) {
       ignored.push(String(input.name || '').trim());
       continue;
     }
@@ -576,9 +593,15 @@ async function completeTrueUidRegistration({
     // Z01 子表已有這位孩子才不送：同名但身分證不同是另一個孩子（身分證為主，Owner 2026-10-20）。
     const sourceStudents = ragic.parseZ01Students(source);
     const inSource = (input) => {
-      const id = String(input.id_number || '').trim().toUpperCase();
-      return sourceStudents.some((row) => normalizeStudentName(row.name) === normalizeStudentName(input.name)
-        && !(id && row.id_number && row.id_number !== id));
+      const id = normalizeStudentIdNumber(input.id_number);
+      const name = normalizeStudentName(input.name);
+      const byId = isValidStudentIdNumber(id) ? sourceStudents.filter((row) => normalizeStudentIdNumber(row.id_number) === id) : [];
+      const matches = byId.length ? byId : sourceStudents.filter((row) => normalizeStudentName(row.name) === name
+        && !(id && row.id_number && normalizeStudentIdNumber(row.id_number) !== id));
+      if (matches.length > 1 || (matches.length === 1 && normalizeStudentName(matches[0].name) !== name)) {
+        throw new Z03ClaimError('DATA_RECONCILIATION_PENDING', '學員證號無法唯一確認，請聯絡櫃台', 409);
+      }
+      return matches.length === 1;
     };
     const localStudents = [];
     const studentsToAppend = [];
@@ -795,13 +818,21 @@ async function claimZ03Identity({
         FOR UPDATE`,
       [familyIds]
     )).rows;
-    // 認領可核對已存的舊證號，限可供證號比對的登記列。
-    if (claimId && !isValidStudentIdNumber(claimId)
-      && !childRows.some((row) => _fuzzyEligible(row) && normalizeStudentIdNumber(row.id_number_raw) === claimId)) {
-      failedAttempt = { sourceRecordId: families.length === 1 ? families[0].id : null };
-      throw new Z03ClaimError('STUDENT_ID_NUMBER_INVALID', STUDENT_ID_FORMAT_ERROR, 400);
-    }
     let exactMatches = childRows.filter((row) => normalizeStudentName(row.name_raw) === studentNameNormalized);
+    // 舊格式只可附在已用姓名確認的那一筆，不能單獨證明身分。
+    if (claimId && !isValidStudentIdNumber(claimId)) {
+      const legacy = childRows.filter((row) => _fuzzyEligible(row) && normalizeStudentIdNumber(row.id_number_raw) === claimId);
+      if (exactMatches.length !== 1 || legacy.length !== 1 || legacy[0] !== exactMatches[0]) {
+        failedAttempt = { sourceRecordId: families.length === 1 ? families[0].id : null };
+        throw new Z03ClaimError('STUDENT_ID_NUMBER_INVALID', STUDENT_ID_FORMAT_ERROR, 400);
+      }
+    }
+    const idMatches = _eligibleIdMatches(childRows, submittedIdNumber);
+    if (idMatches.length > 1) {
+      failedAttempt = { sourceRecordId: families.length === 1 ? families[0].id : null };
+      throw new Z03ClaimError('CLAIM_VERIFICATION_FAILED', CLAIM_MISMATCH_MESSAGE, 409, { reason: 'AMBIGUOUS_STUDENT_MATCH' });
+    }
+    if (idMatches.length === 1 && exactMatches.includes(idMatches[0])) exactMatches = idMatches;
     // 身分證為主（Owner 2026-10-20）：註冊時同名但身分證和登記的不同，是這一戶的另一個孩子。
     // 同名仍證明是這一戶，但不連到登記的那位：另建、記 NEW_SIMILAR 給櫃台反查。
     let sameNameNewChild = false;

@@ -10,8 +10,8 @@ function check(name, fn) {
 }
 
 const family = [
-  { name: '林語彤', id_number: 'Q200000001' },
-  { name: '林語彤', id_number: 'Q200000001' },
+  { name: '林語彤', id_number: 'R2-CLAIM-701' },
+  { name: '林語彤', id_number: 'Ｒ２－ＣＬＡＩＭ－７ ０１' },
   { name: '林小樂', id_number: '' },
 ];
 
@@ -27,10 +27,20 @@ check('姓名只差一字 → NEAR，回登記姓名', () => {
   assert.strictEqual(v.candidates[0].name, '林語彤');
 });
 
-check('身分證相同、姓名完全不同 → ID', () => {
-  const v = matchStudent(family, { name: '某某某', id_number: 'q200000001' });
+check('有效證號唯一相符、姓名完全不同 → ID', () => {
+  const v = matchStudent(family.slice(0, 1), { name: '某某某', id_number: 'r2-claim-701' });
   assert.strictEqual(v.method, 'ID');
   assert.strictEqual(v.candidates[0].name, '林語彤');
+});
+
+check('同一有效證號有多筆等價列，即使同名也不能靠證號認領', () => {
+  const submitted = { name: '林語彤', id_number: 'r2-claim-701' };
+  assert.deepStrictEqual(matchStudent(family, submitted), { conflict: true });
+});
+
+check('占位證號不能代替姓名核對', () => {
+  assert.strictEqual(matchStudent([{ name: '林小樂', id_number: 'ＳＥＥ ＮＯＴＥ' }],
+    { name: '某某某', id_number: 'SEENOTE' }), null);
 });
 
 check('姓名對上但送來的身分證和登記的不同 → 衝突', () => {

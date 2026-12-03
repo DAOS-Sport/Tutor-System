@@ -1280,7 +1280,7 @@ function findZ01StudentRow(z01Record, student) {
   const idNumber = normalizeStudentIdNumber(student?._match_id_number || student?.id_number);
   const byCode = code ? rows.filter((row) => row.student_code === code) : [];
   const matches = byCode.length ? byCode
-    : rows.filter((row) => idNumber && normalizeStudentIdNumber(row.id_number) === idNumber);
+    : rows.filter((row) => isValidStudentIdNumber(idNumber) && normalizeStudentIdNumber(row.id_number) === idNumber);
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -1293,11 +1293,12 @@ async function updateStudentInParentSubtable({ ragicRecordId, student }) {
     throw Object.assign(new Error('學員來源列不存在，請重新同步'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
   }
   const rowIndex = source.row_key;
-  const unchangedId = normalizeStudentIdNumber(student.id_number) === normalizeStudentIdNumber(source.id_number);
+  const id = normalizeStudentIdNumber(student.id_number);
+  const changeId = isValidStudentIdNumber(id) && id !== normalizeStudentIdNumber(source.id_number);
   console.log('[student-sync] Z01 子表格：比對到既有列 → 更新', { ragicRecordId, rowIndex, student: maskName(student?.name) });
   const raw = await postRagicStrict(
     _recordPath(process.env.RAGIC_FORM_Z01, ragicRecordId),
-    buildZ01StudentPayload(unchangedId ? { ...student, id_number: undefined } : student, rowIndex)
+    buildZ01StudentPayload(changeId ? student : { ...student, id_number: undefined }, rowIndex)
   );
   _cacheInvalidate('z01:');
   return { rowIndex, raw, sourceIdNumber: source.id_number };
@@ -1433,8 +1434,8 @@ async function upsertZ02ForParentStudent({ parent, student, sourceIdNumber }) {
   }
   if (!z02Record) {
     const matchIdNumber = student._match_id_number || student.id_number;
-    if (matchIdNumber) {
-      const normalized = normalizeStudentIdNumber(matchIdNumber);
+    const normalized = normalizeStudentIdNumber(matchIdNumber);
+    if (isValidStudentIdNumber(normalized)) {
       z02Record = await getStudentByIdSpellings(
         normalizeStudentIdNumber(sourceIdNumber) === normalized ? sourceIdNumber : null,
         matchIdNumber, normalized
@@ -1446,7 +1447,7 @@ async function upsertZ02ForParentStudent({ parent, student, sourceIdNumber }) {
   const parentPhone = String(parent?.phone || '').trim();
   const targetIdNumber = normalizeStudentIdNumber(student.id_number);
   const recordId = z02Record?._ragicId || z02Record?.ragicId || null;
-  if (targetIdNumber) {
+  if (isValidStudentIdNumber(targetIdNumber)) {
     const existingByTargetId = await getStudentByIdSpellings(
       normalizeStudentIdNumber(sourceIdNumber) === targetIdNumber ? sourceIdNumber : null,
       student.id_number, targetIdNumber
@@ -1488,7 +1489,7 @@ async function upsertZ02ForParentStudent({ parent, student, sourceIdNumber }) {
   const setIdentity = false;
   const payload = await buildZ02StudentPayload({ parent, student, setIdentity });
   const storedId = normalizeStudentIdNumber(z02Record[FIELD.Z02.ID_NUMBER]);
-  if (storedId && storedId === targetIdNumber) delete payload[FIELD.Z02.ID_NUMBER];
+  if (!isValidStudentIdNumber(targetIdNumber) || storedId === targetIdNumber) delete payload[FIELD.Z02.ID_NUMBER];
   if (!recordId) throw Object.assign(new Error('既有學員來源缺少 record id'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
   const raw = await upsertStudentStrict(payload, recordId);
   return { ragicRecordId: recordId, raw };
