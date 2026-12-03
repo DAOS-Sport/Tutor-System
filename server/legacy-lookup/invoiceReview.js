@@ -94,7 +94,8 @@ function evaluateInvoiceGroup(members) {
     {
       key: 'invoice',
       label: '發票號碼',
-      ...compareFieldAcrossMembers(list, (m) => m.raw?.['發票號碼'], true),
+      // 與分組同一套正規化；格式不合時退回原值比對，畫面仍顯示原值
+      ...compareFieldAcrossMembers(list, (m) => invoiceKey(m) || m.raw?.['發票號碼'], true),
     },
     {
       key: 'transaction',

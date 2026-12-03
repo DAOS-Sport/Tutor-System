@@ -315,3 +315,21 @@ test('教練回報結案的課程包剩餘固定為 0：覆寫值不生效，櫃
   assert.equal(closedRemainingEditError(closed, { notes: '測試' }), null);
   assert.equal(closedRemainingEditError(open, { remaining: 3 }), null);
 });
+
+test('一致性檢查的發票號碼用與分組相同的正規化比對，分隔符不同不算衝突', () => {
+  const { evaluateInvoiceGroup } = require('../server/legacy-lookup/invoiceReview');
+  const member = (id, invoice) => ({
+    id, oldId: id, student: '測試學員', studentId: 'TS0001', parent: '', phone: '0900000001',
+    date: '2026-05-01', light: '綠', status: '可匯入', issues: [],
+    raw: {
+      '發票號碼': invoice, '交易編號': 'TX-1', '購買日': '2026-05-01', '電話': '0900000001',
+      '雅正帳號': 'TS0001', '新系統家長姓名': '', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）',
+    },
+    match: { result: 'NONE' },
+  });
+  const ev = evaluateInvoiceGroup([member('1', 'ZZ/00000001'), member('2', 'ZZ00000001')]);
+  assert.equal(ev.checks.find((c) => c.key === 'invoice').status, 'ok');
+  assert.notEqual(ev.statusCode, 'CONFLICT');
+  const diff = evaluateInvoiceGroup([member('1', 'ZZ00000001'), member('2', 'ZZ00000002')]);
+  assert.equal(diff.checks.find((c) => c.key === 'invoice').status, 'conflict');
+});

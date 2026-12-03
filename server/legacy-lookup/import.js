@@ -56,7 +56,7 @@ async function apply(db, snapshot) {
     const totals = summarize(snapshot.courses);
     await db.query(
       `INSERT INTO lookup_imports(digest, package_count, record_count, metadata) VALUES($1, $2, $3, $4::jsonb)
-        ON CONFLICT(digest) DO UPDATE SET metadata = COALESCE(EXCLUDED.metadata, lookup_imports.metadata)`,
+        ON CONFLICT(digest) DO UPDATE SET metadata = COALESCE(EXCLUDED.metadata, lookup_imports.metadata), imported_at = now()`,
       [snapshot.digest, totals.packages, totals.records, snapshot.metadata ? JSON.stringify(snapshot.metadata) : null]
     );
     await db.query('COMMIT');
