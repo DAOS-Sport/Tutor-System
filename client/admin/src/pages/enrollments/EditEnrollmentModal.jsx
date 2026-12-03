@@ -45,6 +45,16 @@ function Select({ value, onChange, children, disabled, className = '' }) {
   );
 }
 
+function validatePrice(value, originalValue, label) {
+  if (String(value ?? '').trim() === '') return `${label}必填`;
+
+  const amount = Number(value);
+  const allowsZero = String(originalValue ?? '').trim() !== '' && Number(originalValue) === 0;
+  if (!Number.isFinite(amount) || amount < 0 || (amount === 0 && !allowsZero)) {
+    return allowsZero ? `${label}必須 ≥ 0` : `${label}必須 > 0`;
+  }
+}
+
 export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -121,8 +131,10 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
     if (!students.trim()) e.students = '至少填一位學員';
     if (!venueId) e.venueId = '報名場館必填';
     if (!coachId) e.coachId = '請選擇教練';
-    if (Number(originalPrice) <= 0) e.originalPrice = '原價必須 > 0';
-    if (Number(finalPrice) <= 0) e.finalPrice = '應收金額必須 > 0';
+    const originalPriceError = validatePrice(originalPrice, enrollment.original_price, '原價');
+    const finalPriceError = validatePrice(finalPrice, enrollment.final_price, '應收金額');
+    if (originalPriceError) e.originalPrice = originalPriceError;
+    if (finalPriceError) e.finalPrice = finalPriceError;
     return e;
   }
 

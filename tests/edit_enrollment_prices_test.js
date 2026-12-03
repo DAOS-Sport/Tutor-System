@@ -1,0 +1,109 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const admin = path.resolve(__dirname, '../client/admin');
+const adminRequire = createRequire(path.join(admin, 'package.json'));
+const React = adminRequire('react');
+const { transformSync } = adminRequire('esbuild');
+const file = path.join(admin, 'src/pages/enrollments/EditEnrollmentModal.jsx');
+const { code } = transformSync(fs.readFileSync(file, 'utf8'), { loader: 'jsx', format: 'cjs' });
+
+function renderEditor(enrollment) {
+  const state = [];
+  const updates = [];
+  let cursor = 0;
+  const modules = {
+    react: {
+      ...React,
+      useEffect() {},
+      useMemo: (compute) => compute(),
+      useState(initial) {
+        const index = cursor++;
+        if (index === state.length) state.push(initial);
+        return [state[index], (value) => { state[index] = value; }];
+      },
+    },
+    '../../api/enrollments': {
+      enrollmentsApi: {
+        async update(_id, payload) { updates.push(payload); return payload; },
+      },
+    },
+    '../../api/venues': {},
+    '../../api/staff': {},
+    '../../context/ToastContext': {
+      useToast: () => ({ success() {}, error() {} }),
+    },
+  };
+  const module = { exports: {} };
+  vm.runInNewContext(code, { module, require: (id) => modules[id] }, { filename: file });
+  function render() {
+    cursor = 0;
+    return module.exports.default({
+      enrollment: {
+        id: 'SYNTHETIC-ORDER',
+        parent_name: 'Synthetic Parent',
+        parent_phone: '0900000000',
+        students: ['Synthetic Student'],
+        venue_id: 'synthetic-venue',
+        coach_id: 'original-coach',
+        ...enrollment,
+      },
+      onClose() {},
+      onSaved() {},
+    });
+  }
+  return { render, updates };
+}
+
+function descendants(node, matches) {
+  if (!React.isValidElement(node)) return [];
+  return [
+    ...(matches(node) ? [node] : []),
+    ...React.Children.toArray(node.props.children).flatMap((child) => descendants(child, matches)),
+  ];
+}
+
+async function submit(originalPrice, finalPrice, editedPrices = []) {
+  const { render, updates } = renderEditor({ original_price: originalPrice, final_price: finalPrice });
+  const initial = render();
+  const [coach] = descendants(initial, (node) => node.props.value === 'original-coach');
+  coach.props.onChange('replacement-coach');
+  const inputs = descendants(initial, (node) => node.props.type === 'number');
+  assert.equal(inputs.length, 2);
+  editedPrices.forEach((value, index) => inputs[index].props.onChange(value));
+  const [form] = descendants(render(), (node) => node.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+  return updates.map(({ original_price, final_price, coach_id }) => [original_price, final_price, coach_id]);
+}
+
+test('原本零元的單保持零元並儲存新教練', async () => {
+  assert.deepEqual(await submit(0, 0), [[0, 0, 'replacement-coach']]);
+});
+
+test('零元的判定逐欄使用原始金額，並接受數字字串', async () => {
+  assert.deepEqual(await submit(1200, '0.00'), [[1200, 0, 'replacement-coach']]);
+  assert.deepEqual(await submit(1200, '0.00', ['0', '0']), []);
+  assert.deepEqual(await submit('0.00', 1200, ['0', '0']), []);
+});
+
+test('正數單可維持正數，任一欄歸零都擋下', async () => {
+  assert.deepEqual(await submit(1200, 1000), [[1200, 1000, 'replacement-coach']]);
+  assert.deepEqual(await submit(1200, 1000, ['0', '1000']), []);
+  assert.deepEqual(await submit(1200, 1000, ['1200', '0']), []);
+});
+
+test('原本零元的各欄留空或填負數都擋下', async () => {
+  for (const invalid of ['', '-1']) {
+    assert.deepEqual(await submit(0, 0, [invalid, '0']), []);
+    assert.deepEqual(await submit(0, 0, ['0', invalid]), []);
+  }
+});
+
+test('原始金額空白時不視為零元', async () => {
+  assert.deepEqual(await submit(null, 0, ['0', '0']), []);
+  assert.deepEqual(await submit(0, '', ['0', '0']), []);
+});
