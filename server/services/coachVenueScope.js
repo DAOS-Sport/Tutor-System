@@ -66,6 +66,8 @@ const COACH_STAFF_PROFILE_SELECT = `
   COALESCE(NULLIF(TRIM(c.line_uid), ''), NULLIF(TRIM(s.line_uid), '')) AS line_uid,
   c.email,
   c.specialties,
+  -- Ragic H01 教學項目（多選），由員工同步寫入；後台的 specialties 是另一個欄位。
+  c.teaching_items,
   -- H23/Ragic 課程係數是分類的唯一真相：倍率不是 1 即為資深教練。
   -- 不讀歷史 is_senior，避免倍率已同步但布林欄位仍停在舊值時家長端分類錯誤。
   (${COACH_PRICING_MULTIPLIER_SQL} <> 1.00) AS is_senior,

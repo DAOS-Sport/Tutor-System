@@ -195,6 +195,10 @@ const H01 = {
   LINE_UID: LINE_UID_FIELD.H01,
   LINE_UID_CANDIDATES: [LINE_UID_FIELD.H01],
   LINE_UID_DISPLAY_KEYS: ['個人LINE ID', '*個人LINE ID'],
+  // 教學項目（多選，例如 ["游泳","籃球"]）。H01 同步沒帶 naming=EID，鍵是中文欄名；
+  // 帶 naming=EID 時鍵才是 Field ID，兩種都讀。解析見 services/teachingItems.js。
+  TEACHING_ITEMS: '1006384',
+  TEACHING_ITEMS_DISPLAY_KEYS: ['教學項目'],
   // 多場館欄位（主場館 / 支援場館）：env 可指定 Field ID（逗號分隔），否則用中文欄名
   VENUE_FIELD_ENV: [
     process.env.RAGIC_FIELD_H01_VENUE_PRIMARY,

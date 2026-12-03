@@ -192,6 +192,7 @@ const UNIT = [
   'tests/ragic_timeline_gate_test.js',
   'tests/page_read_permission_test.js',
   'tests/customer_parent_reveal_scope_test.js',
+  'tests/customer_parent_student_required_test.js',
   'tests/representative_role_rule_test.js',
   'tests/mcp_auth_key_test.js',
   'tests/e2e_test_db_guard_test.js',
@@ -199,6 +200,7 @@ const UNIT = [
   'tests/compress_json_test.js',
   'tests/favicon_size_test.js',
   'tests/coach_card_group_total_test.js',
+  'tests/coach_teaching_items_test.js',
   'tests/ragic_webhook_secret_test.js',
   'tests/period_provisioning_test.js',
   'tests/with_transaction_test.js',
@@ -233,6 +235,7 @@ const DB = [
   'tests/feature_tour_db_test.js',
   'tests/course_schedule_concurrency_test.js',
   'tests/bootstrap_clean_database_test.js',
+  'tests/coach_teaching_items_db_test.js',
   // 2026-09-07 從 UNIT 搬來：這三支用 fetch 打 TEST_BASE（預設 http://localhost:3001）的活伺服器，
   // 伺服器沒起就 'fetch failed'。放在零外部相依的 unit 層等於每次都紅、而且紅得跟程式無關。
   'tests/rate_limit_policy_test.js',
