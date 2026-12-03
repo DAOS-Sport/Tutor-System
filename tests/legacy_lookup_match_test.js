@@ -345,3 +345,20 @@ test('背景刷新同一包：明細換新，表單只保留櫃台改過的欄�
   const clean = mergeFormDraft({ ...base, remaining: '5' }, base, next);
   assert.deepEqual(clean, next);
 });
+
+test('發票欄查詢用與分組相同的正規化：標準號碼查得到含分隔符的來源，部分輸入仍可查', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const row = (id, invoice) => ({
+    id, oldId: id, student: `測試學員${id}`, parent: '', phone: '0900000001', studentId: 'TS0001',
+    coach: '教練甲', branch: '三民高中', course: '家教1VS1', date: '2026-05-01',
+    total: 6, used: 1, remaining: 5, light: '綠', status: '可匯入', reason: '', issues: [],
+    raw: { '交易編號': `TX-${id}`, '發票號碼': invoice, '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）' },
+    match: { result: 'NONE', enrollment_id: null, candidates: [] },
+  });
+  const rows = [row('s1', 'ZZ/00000001'), row('s2', 'ZZ00000002')];
+  const ids = (filters) => queryPackages(rows, filters).items.map((i) => i.id).sort();
+  assert.deepEqual(ids({ invoice: 'ZZ00000001' }), ['s1']);
+  assert.deepEqual(ids({ invoice: 'zz/00000001' }), ['s1']);
+  assert.deepEqual(ids({ invoice: 'ZZ0000000' }), ['s1', 's2']);
+  assert.deepEqual(ids({ invoice: '00000002' }), ['s2']);
+});

@@ -10,6 +10,8 @@ const {
 
 const norm = (value) => String(value ?? '').normalize('NFKC').replace(/\s/g, '').toLowerCase();
 const digits = (value) => String(value ?? '').normalize('NFKC').replace(/\D/g, '');
+// 與 invoiceKey 同一套正規化（只留英數字），但不檢查格式，部分輸入也能查
+const invoiceText = (value) => String(value ?? '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 const TRANSFER_KEYS = ['MATCHED', 'UNCHECKED_FOUND', 'PARTIAL', 'CHECKED_MISSING', 'AMBIGUOUS', 'NONE'];
 
@@ -65,7 +67,7 @@ function groupInvoices(rows) {
 }
 
 function matchesStructuredText(p, textFilters) {
-  const { name, phone, orderNo, invoice, q } = textFilters;
+  const { name, phone, orderNo, invoice, invoiceCanon, q } = textFilters;
   let nameHit = false;
 
   if (name) {
@@ -93,7 +95,9 @@ function matchesStructuredText(p, textFilters) {
 
   if (invoice) {
     const candidates = [p.raw?.['發票號碼'], p.raw?.['發票對應']];
-    const hit = candidates.some((v) => normalizeText(v).includes(invoice));
+    const hit = candidates.some(
+      (v) => normalizeText(v).includes(invoice) || (invoiceCanon && invoiceText(v).includes(invoiceCanon))
+    );
     if (!hit) return { matched: false, nameHit: false };
   }
 
@@ -125,6 +129,7 @@ function queryPackages(allRows, filters = {}) {
     phone: normalizeText(filters.phone),
     orderNo: normalizeText(filters.orderNo),
     invoice: normalizeText(filters.invoice),
+    invoiceCanon: invoiceText(filters.invoice),
     q: normalizeText(filters.q),
   };
   const hasTextSearch = Boolean(textFilters.name || textFilters.phone || textFilters.orderNo || textFilters.invoice || textFilters.q);
