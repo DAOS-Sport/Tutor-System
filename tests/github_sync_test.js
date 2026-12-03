@@ -11,6 +11,8 @@ const TOOL = path.join(__dirname, '..', 'scripts', 'github-sync.js');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'github-sync-test-'));
 const GHB = path.join(tmp, 'gh.git'), SEED = path.join(tmp, 'seed'), RP = path.join(tmp, 'rp'), OTHER = path.join(tmp, 'other');
 const REAL = '0933444555', FAKE = '0900111222', TESTVAL = '0912000000', UNKNOWN = '0955666777';
+const fixture = 'fixture@example.invalid', replacement = 'replacement@example.invalid';
+const localAddress = 'local@example.invalid', publicAddress = 'snapshot@example.invalid';
 
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
 const write = (dir, f, s) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); };
@@ -43,12 +45,18 @@ try {
   repo(SEED);
   write(SEED, 'a.js', `const phone = '${FAKE}';\n`);
   write(SEED, 'b.js', `// 測試值 ${TESTVAL}\n`);
+  write(SEED, 'literal.js', `// old ${fixture}\n`);
+  write(SEED, 'restored.js', `// old ${fixture} ${publicAddress}\n`);
+  write(SEED, 'already-diverged.js', '// shared baseline\n');
   write(SEED, 'server/public/admin/bundle.js', 'github-build\n');
   commit(SEED, 'gh initial'); g(SEED, 'remote', 'add', 'origin', GHB); g(SEED, 'push', '-q', 'origin', 'main');
   // Replit：歷史分開、含真值
   repo(RP);
   write(RP, 'a.js', `const phone = '${REAL}';\n`);
   write(RP, 'b.js', `// 測試值 ${TESTVAL}\n`);
+  write(RP, 'literal.js', `// old ${fixture}\n`);
+  write(RP, 'restored.js', `// old ${fixture} ${localAddress}\n`);
+  write(RP, 'already-diverged.js', '// older Replit-only edit\n');
   write(RP, 'server/public/admin/bundle.js', 'replit-build\n');
   write(RP, 'outputs/private.txt', `${REAL}\n`);
   write(RP, '.gitignore', '.local/github-sync/\n');
@@ -59,8 +67,8 @@ try {
     assert.equal(r.code, 0, r.out);
     const map = JSON.parse(read(RP, '.local/github-sync/pii-map.json'));
     const allow = JSON.parse(read(RP, '.local/github-sync/allow.json'));
-    assert.deepEqual(map, { [REAL]: FAKE });
-    assert.deepEqual(allow, [TESTVAL]);
+    assert.deepEqual(map, { [REAL]: FAKE, [localAddress]: publicAddress });
+    assert.deepEqual(allow, [TESTVAL, fixture]);
   });
 
   check('push：Replit 的改動去個資後推上 GitHub，打包檔與 outputs 不動', () => {
@@ -127,16 +135,44 @@ try {
     assert.match(tool('status').out, /改過 0 個檔案/);
   });
 
+  check('pull：新增對照造成 scrub 漂移，原始檔等於舊快照或其還原版時仍可同步', () => {
+    const mapPath = '.local/github-sync/pii-map.json';
+    const map = JSON.parse(read(RP, mapPath));
+    write(RP, mapPath, JSON.stringify({ ...map, [fixture]: replacement }));
+    g(OTHER, 'pull', '-q', '--rebase');
+    write(OTHER, 'literal.js', '// new fixture\n');
+    write(OTHER, 'restored.js', `// new fixture ${publicAddress}\n`);
+    commit(OTHER, 'update synthetic fixtures');
+    g(OTHER, 'push', '-q', 'origin', 'main');
+
+    const before = g(RP, 'rev-parse', 'HEAD');
+    assert.match(tool('status').out, /改過 0 個檔案/);
+    const r = tool('pull', '--no-test');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(read(RP, 'literal.js'), '// new fixture\n');
+    assert.equal(read(RP, 'restored.js'), `// new fixture ${localAddress}\n`);
+    assert.equal(g(RP, 'diff', '--name-only', before, 'HEAD'), 'literal.js\nrestored.js');
+    assert.match(tool('status').out, /改過 0 個檔案/);
+  });
+
   check('pull 遇到兩邊改同一行：自動還原，Replit 不留任何改動', () => {
-    g(OTHER, 'pull', '-q', '--rebase'); write(OTHER, 'b.js', '// cloud\n'); commit(OTHER, 'cloud b'); g(OTHER, 'push', '-q', 'origin', 'main');
+    g(OTHER, 'pull', '-q', '--rebase');
+    write(OTHER, 'b.js', '// cloud\n');
+    write(OTHER, 'already-diverged.js', '// new cloud edit\n');
+    commit(OTHER, 'overlapping cloud edits');
+    g(OTHER, 'push', '-q', 'origin', 'main');
     write(RP, 'b.js', '// replit\n'); commit(RP, 'replit b');
     const head = g(RP, 'rev-parse', 'HEAD');
+    const base = g(RP, 'rev-parse', 'refs/github-sync/github');
+    assert.doesNotMatch(tool('status').out, /already-diverged\.js/);
     const r = tool('pull', '--no-test');
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /衝突/);
+    assert.match(r.out, /衝突：[^\n]*already-diverged\.js b\.js/);
     assert.equal(g(RP, 'rev-parse', 'HEAD'), head);
+    assert.equal(g(RP, 'rev-parse', 'refs/github-sync/github'), base);
     assert.equal(g(RP, 'status', '--porcelain', '--untracked-files=no'), '');
     assert.equal(read(RP, 'b.js'), '// replit\n');
+    assert.equal(read(RP, 'already-diverged.js'), '// older Replit-only edit\n');
   });
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

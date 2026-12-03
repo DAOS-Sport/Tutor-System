@@ -180,11 +180,15 @@ function pull({ test = true } = {}) {
       else conflicts.push(p);
       continue;
     }
-    let merged;
-    if (!exists) merged = theirs.toString('utf8');
-    else {
-      const ours = scrub(fs.readFileSync(file, 'utf8'), data).text;
-      merged = mergeScrubbed(ours, base ? base.toString('utf8') : '', theirs.toString('utf8'));
+    const theirsText = theirs.toString('utf8');
+    let merged = theirsText;
+    if (exists) {
+      const local = fs.readFileSync(file, 'utf8');
+      const baseText = base ? base.toString('utf8') : '';
+      // The current map can scrub an old public literal differently. Compare the
+      // actual file with both forms of the baseline before treating it as edited.
+      const matchesBase = base && (local === baseText || local === unscrub(baseText, data));
+      if (!matchesBase) merged = mergeScrubbed(scrub(local, data).text, baseText, theirsText);
     }
     if (merged === null) { conflicts.push(p); continue; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
