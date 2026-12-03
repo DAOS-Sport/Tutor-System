@@ -333,3 +333,15 @@ test('一致性檢查的發票號碼用與分組相同的正規化比對，分�
   const diff = evaluateInvoiceGroup([member('1', 'ZZ00000001'), member('2', 'ZZ00000002')]);
   assert.equal(diff.checks.find((c) => c.key === 'invoice').status, 'conflict');
 });
+
+test('背景刷新同一包：明細換新，表單只保留櫃台改過的欄位，沒改過的跟著新值', async () => {
+  const { mergeFormDraft } = await import('../client/admin/src/pages/legacyLookup/constants.js');
+  const base = { transferStatus: '', remaining: 5, phone: '0900000001', account: '', coach: '教練甲', notes: '' };
+  const next = { transferStatus: '', remaining: 0, phone: '0900000009', account: '', coach: '教練乙', notes: '' };
+  // 櫃台改了備註與剩餘（輸入框給字串），其他欄沒動
+  const dirty = mergeFormDraft({ ...base, remaining: '3', notes: '櫃台草稿' }, base, next);
+  assert.deepEqual(dirty, { transferStatus: '', remaining: '3', phone: '0900000009', account: '', coach: '教練乙', notes: '櫃台草稿' });
+  // 沒改過的剩餘（輸入框回填成字串 '5' 也算沒改）跟著結案後的 0
+  const clean = mergeFormDraft({ ...base, remaining: '5' }, base, next);
+  assert.deepEqual(clean, next);
+});

@@ -209,6 +209,17 @@ export function shouldResetForm({ preserveForm, formOwnerId, responseId }) {
   return !preserveForm || formOwnerId !== responseId;
 }
 
+// 同一包背景刷新：櫃台改過的欄位（與上次回填值不同）保留草稿，沒改過的換成新回應的值，
+// 儲存時才不會把別人剛改的欄位用舊值蓋回去。
+export function mergeFormDraft(form, base, next) {
+  return Object.fromEntries(
+    Object.keys(next).map((key) => {
+      const touched = String(form?.[key] ?? '') !== String(base?.[key] ?? '');
+      return [key, touched ? form[key] : next[key]];
+    })
+  );
+}
+
 export function buildPageNumbers(page, totalPages) {
   if (totalPages <= 1) return [1];
   const set = new Set([1, totalPages, page - 1, page, page + 1].filter((p) => p >= 1 && p <= totalPages));
