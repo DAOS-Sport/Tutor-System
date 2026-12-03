@@ -16,7 +16,7 @@ const {
   insertProfilePatchAudit,
 } = require('./parentRegistrationProfile');
 const { matchStudent } = require('./claimStudentMatcher');
-const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const claimAttempts = require('./claimAttempts');
 
 const CLAIM_MISMATCH_MESSAGE = '學員資料與登記資料不符：請確認學員姓名，或填寫學員證號後再試；仍無法通過請洽櫃台協助。';
@@ -739,7 +739,8 @@ async function claimZ03Identity({
   const submittedStudent = { ...(studentInput || {}), name: String(studentInput?.name || studentName || '').trim() };
   const submittedProfile = { ...(parentProfile || {}), name: String(parentProfile?.name || parentName || '').trim(), phone: phoneCanonical };
   const registrationCompletion = Boolean(parentProfile || studentInput || allowStudentAppend);
-  const submittedIdNumber = String(claimIdNumber || studentInput?.id_number || '').trim();
+  const claimId = normalizeStudentIdNumber(claimIdNumber);
+  const submittedIdNumber = claimId || normalizeStudentIdNumber(studentInput?.id_number);
 
   const client = await pool.connect();
   let attempt = null;
@@ -794,6 +795,12 @@ async function claimZ03Identity({
         FOR UPDATE`,
       [familyIds]
     )).rows;
+    // 認領可核對已存的舊證號，限可供證號比對的登記列。
+    if (claimId && !isValidStudentIdNumber(claimId)
+      && !childRows.some((row) => _fuzzyEligible(row) && normalizeStudentIdNumber(row.id_number_raw) === claimId)) {
+      failedAttempt = { sourceRecordId: families.length === 1 ? families[0].id : null };
+      throw new Z03ClaimError('STUDENT_ID_NUMBER_INVALID', STUDENT_ID_FORMAT_ERROR, 400);
+    }
     let exactMatches = childRows.filter((row) => normalizeStudentName(row.name_raw) === studentNameNormalized);
     // 身分證為主（Owner 2026-10-20）：註冊時同名但身分證和登記的不同，是這一戶的另一個孩子。
     // 同名仍證明是這一戶，但不連到登記的那位：另建、記 NEW_SIMILAR 給櫃台反查。

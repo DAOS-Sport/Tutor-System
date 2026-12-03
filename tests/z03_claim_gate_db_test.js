@@ -3,7 +3,7 @@
 //   G1 重現 10/20 案例：這戶已因打錯字被鎖成人工審核、登記有兩筆同名學員；家長填對名字 → 綁定
 //   G2 姓名只差一字（林語桐／林語彤）→ 綁定，本地學員用登記的姓名，留下 PASSED_NEAR 紀錄
 //   G3 姓名完全不對 → 擋下（CLAIM_VERIFICATION_FAILED），這戶不被鎖，留下 FAILED 紀錄
-//   G4 姓名不對但身分證相同 → 綁定，留下 PASSED_ID 紀錄
+//   G4 姓名不對但已存舊證號相同 → 綁定，留下 PASSED_ID 紀錄。不相同的錯檢查碼仍擋下
 //   G5 同一個 LINE 帳號 30 分鐘內錯 5 次 → 第 6 次就算填對也冷靜（429）；別的 LINE 帳號照常
 //   G6 櫃台手動轉人工（ADMIN_DISMISSED）的照樣擋
 //   G7 兩個字的姓名只差一字 → 不算（不然只要知道手機＋姓氏就能過）
@@ -194,12 +194,18 @@ async function cleanup() {
       assert.equal(again.status, 200, JSON.stringify(again.body));
     });
 
-    await t('G4 姓名不對但身分證相同：綁定、留 PASSED_ID', async () => {
-      const f = await family('D', { students: [{ name: '林小樂', id: 'F128000111' }] });
-      const r = await claim(f, '林曉樂樂', { student_id_number: 'f128000111' });
+    await t('G4 姓名不對但已存舊證號相同：綁定、留 PASSED_ID', async () => {
+      const f = await family('D', { students: [{ name: '林小樂', id: 'A100000002' }] });
+      const asUid = uid();
+      const invalid = await claim(f, '林曉樂樂', { student_id_number: 'a100000003' }, asUid);
+      assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+      assert.equal(invalid.body.code, 'STUDENT_ID_NUMBER_INVALID');
+      assert.deepEqual(await kids(f), []);
+
+      const r = await claim(f, '林曉樂樂', { student_id_number: 'a100000002' }, asUid);
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.deepEqual(await kids(f), ['林小樂']);
-      assert.equal((await attempts(f))[0].outcome, 'PASSED_ID');
+      assert.deepEqual((await attempts(f)).map((a) => a.outcome), ['FAILED', 'PASSED_ID']);
     });
 
     await t('G5 同一個 LINE 帳號錯 5 次就冷靜；別的 LINE 帳號照常', async () => {

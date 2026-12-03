@@ -39,8 +39,10 @@ function courseTypeLabel(courseType) {
 // 預設遮罩；唯有帶 reveal=1（並寫稽核）才回原值。避免每個前台瀏覽器無條件收到完整身分證。
 function maskId(id) {
   if (!id) return '';
-  if (String(id).length < 5) return '****';
-  return `${String(id).slice(0, 3)}****${String(id).slice(-2)}`;
+  const value = String(id);
+  // 顯示頭三碼、尾兩碼時，至少要留下四碼不可見。
+  if (value.length < 9) return '****';
+  return `${value.slice(0, 3)}****${value.slice(-2)}`;
 }
 function maskBlood(bt) {
   if (!bt) return '';

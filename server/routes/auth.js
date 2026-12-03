@@ -306,10 +306,6 @@ async function _completeLocalZ03Claim(req, res, {
       reason: 'CLAIM_PHONE_MISMATCH',
     });
   }
-  const claimIdNumber = normalizeStudentIdNumber(claim.student_id_number);
-  if (claimIdNumber && !isValidStudentIdNumber(claimIdNumber)) {
-    return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
-  }
   try {
     const result = await claimZ03Identity({
       phone: canonicalPhone,
@@ -317,7 +313,7 @@ async function _completeLocalZ03Claim(req, res, {
       studentInput,
       lineUid,
       parentName: claim.parent_name || '',
-      claimIdNumber,
+      claimIdNumber: claim.student_id_number,
       claimGuesses,
       extraStudents,
       parentProfile,

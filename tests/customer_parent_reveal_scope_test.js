@@ -24,7 +24,10 @@ pool.query = async (sql) => {
     return { rowCount: 1, rows: [{ id: 'p1', name: '合成家長', phone: '0900215261', primary_venue_id: 'v1' }] };
   }
   if (sql.includes('FROM students WHERE parent_id')) {
-    return { rowCount: 1, rows: [{ id: 's1', parent_id: 'p1', name: '合成學員', id_number: 'A123456789' }] };
+    return { rowCount: 2, rows: [
+      { id: 's1', parent_id: 'p1', name: '合成學員', id_number: 'A123456789' },
+      { id: 's2', parent_id: 'p1', name: '合成學員乙', id_number: 'X0000' },
+    ] };
   }
   throw new Error(`unexpected query: ${sql.slice(0, 60)}`);
 };
@@ -62,8 +65,10 @@ function get(server, role, url) {
 
     assert.equal(staff.status, 200, '只有 manual-enroll 的角色要讀得到家長（手動建檔頁）');
     assert.notEqual(staff.json.students[0].id_number, 'A123456789', '只有 manual-enroll 不得看到身分證原值');
+    assert.equal(staff.json.students[1].id_number, '****', '短證號不可由頭尾片段重組');
     assert.equal(manager.status, 200);
     assert.equal(manager.json.students[0].id_number, 'A123456789', '有 Z01 權限的 reveal 照舊顯示原值');
+    assert.equal(manager.json.students[1].id_number, 'X0000', '有 Z01 權限的 reveal 可查短證號原值');
     assert.equal(lifeguard.status, 403, '兩個頁面都沒開的角色要擋下');
     log('PASS 手動建檔可讀家長但只看遮罩值；顯示原值仍需 Z01 權限');
   } finally {
