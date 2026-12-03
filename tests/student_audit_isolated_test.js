@@ -7,6 +7,8 @@ const vm = require('node:vm');
 const crypto = require('node:crypto');
 const { Client } = require('../server/node_modules/pg');
 const audit = require('../server/services/studentAudit');
+const { normalizeStudentIdNumber } = require('../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../server/utils/studentIdNumberSql');
 
 function extract(file, name) {
   const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -37,7 +39,8 @@ async function main() {
         action text, by_user text, by_role text, changes jsonb, note text);`);
     const parentId = crypto.randomUUID();
     await db.query('INSERT INTO parents(id) VALUES ($1)', [parentId]);
-    const context = { ...audit, studentAuditParentActor: audit.parentActor, pool: { connect: async () => ({ query: db.query.bind(db), release() {} }) },
+    const context = { ...audit, normalizeStudentIdNumber, studentIdNumberSql,
+      studentAuditParentActor: audit.parentActor, pool: { connect: async () => ({ query: db.query.bind(db), release() {} }) },
       normalizeStudentName: value => String(value || '').trim(), Z03ClaimError: Error,
       ragic: { normalizeGender: value => value }, console: { warn() {} }, BindConflictError: Error,
       ...require('../server/services/familyStudentMatch') };
@@ -60,7 +63,10 @@ async function main() {
     assert.deepEqual(logs[0].changes.name, { before: null, after: student.name }); assertions++;
     assert.ok(logs[0].at instanceof Date); assertions++;
     // Retried refresh is not another creation or a fake edit event.
-    await context.persistStudentMirrorAfterRagic({ parentId, studentId: id, student });
+    const legacy = 'ＩＳＯＬＡＴＥＤ－Ｉ Ｄ';
+    await db.query('UPDATE students SET id_number=$2 WHERE id=$1', [id, legacy]);
+    assert.equal(await context.persistStudentMirrorAfterRagic({ parentId, student }), id); assertions++;
+    assert.equal((await db.query('SELECT id_number FROM students WHERE id=$1', [id])).rows[0].id_number, legacy); assertions++;
     assert.equal(Number((await db.query('SELECT count(*) FROM student_audit_logs')).rows[0].count), 1); assertions++;
     await context.persistStudentMirrorAfterRagic({ parentId, studentId: id, student: { ...student, name: 'edited child' } });
     logs = (await db.query('SELECT * FROM student_audit_logs ORDER BY id')).rows;
