@@ -87,15 +87,19 @@ async function set(key, value) {
 
 
 
-async function enableCancellationNotice() {
-  if (!process.env.BASE_URL) return set('push_event_checkout_auto_cancel', 1);
+async function adminAuthorization() {
   const { rows: [admin] } = await pool.query(
     "SELECT id, username FROM admin_users WHERE role='admin' AND is_active ORDER BY id LIMIT 1",
   );
+  return 'Bearer ' + signAdminToken({ sub: admin.id, role: 'admin', username: admin.username });
+}
+
+async function enableCancellationNotice() {
+  if (!process.env.BASE_URL) return set('push_event_checkout_auto_cancel', 1);
   const response = await fetch(process.env.BASE_URL + '/api/admin/settings', {
     method: 'PATCH',
     headers: {
-      Authorization: 'Bearer ' + signAdminToken({ sub: admin.id, role: 'admin', username: admin.username }),
+      Authorization: await adminAuthorization(),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ push_event_checkout_auto_cancel: 1 }),
@@ -105,6 +109,63 @@ async function enableCancellationNotice() {
   assert.equal(body.push_event_checkout_auto_cancel, 1);
   assert.equal(body[FROM_KEY], +from);
   console.log('Event switch stored and pinned effective time visible via the authenticated admin settings API');
+}
+
+async function noticeLogs({ checkoutId }) {
+  const { rows } = await pool.query(
+    "SELECT status, reason FROM line_push_log WHERE event='checkout_auto_cancel' AND ref_id=$1",
+    [checkoutId],
+  );
+  return rows;
+}
+
+async function noLineAtCancellation() {
+  const order = await fixture('unbind-before-cancel');
+  if (process.env.BASE_URL) {
+    const response = await fetch(process.env.BASE_URL + '/api/admin/customer-parents/' + parentId + '/unbind-line', {
+      method: 'POST',
+      headers: { Authorization: await adminAuthorization(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: '合成測試解除綁定' }),
+    });
+    const body = await response.json();
+    assert.equal(response.status, 200, body.code);
+    console.log('Admin unbind HTTP status:', response.status);
+  } else {
+    await pool.query('UPDATE parents SET line_uid=NULL WHERE id=$1', [parentId]);
+  }
+  const { rows: [parent] } = await pool.query('SELECT line_uid FROM parents WHERE id=$1', [parentId]);
+  assert.equal(parent.line_uid, null);
+
+  const atCancel = await runScheduledSweep({ now });
+  const atCancelLogs = await noticeLogs(order);
+  assert.deepEqual(atCancel, { cancelled: 1, sent: 0, dryRun: 0 });
+  assert.equal(await status(order), 'cancelled');
+  // Reproduce the persisted binding state without a LINE login.
+  await pool.query('UPDATE parents SET line_uid=$2 WHERE id=$1', [parentId, uid]);
+  const afterRebind = await runScheduledSweep({ now });
+  const logs = await noticeLogs(order);
+  console.log('No LINE at cancellation:', JSON.stringify({ atCancel, atCancelLogs, afterRebind, logs }));
+  assert.deepEqual(afterRebind, { cancelled: 0, sent: 0, dryRun: 0 });
+  assert.deepEqual(atCancelLogs, [{ status: 'skipped', reason: 'NO_LINE' }]);
+  assert.deepEqual(logs, [{ status: 'skipped', reason: 'NO_LINE' }]);
+}
+
+async function noTokenAtDelivery() {
+  const order = await fixture('no-token');
+  const token = process.env.LINE_MESSAGING_TOKENS;
+  delete process.env.LINE_MESSAGING_TOKENS;
+  try {
+    assert.deepEqual(await runScheduledSweep({ now }), { cancelled: 1, sent: 0, dryRun: 0 });
+  } finally {
+    process.env.LINE_MESSAGING_TOKENS = token;
+  }
+  const afterTokenRestored = await runScheduledSweep({ now });
+  const logs = await noticeLogs(order);
+  assert.deepEqual(afterTokenRestored, { cancelled: 0, sent: 0, dryRun: 0 });
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].status, 'skipped');
+  assert.match(logs[0].reason, /^NO_TOKEN:/);
+  console.log('Missing token skips once; restoring the token adds no notice');
 }
 
 async function realPurchase() {
@@ -291,6 +352,8 @@ async function main() {
   assert.equal(logs.rowCount, eligible.length);
   assert.ok(logs.rows.every((row) => row.status === 'dry_run'));
   console.log(eligible.length + ' orders close once; two children and both promotion counters verified; one gated dry-run notice per order');
+  await noTokenAtDelivery();
+  await noLineAtCancellation();
 }
 
 async function cleanup() {
@@ -310,7 +373,10 @@ async function cleanup() {
   await pool.query('DELETE FROM admin_enrollments WHERE id=ANY($1::text[])', [children]);
   await pool.query('DELETE FROM checkout_sessions WHERE checkout_id=ANY($1::uuid[])', [checkouts]);
   if (studentId) await pool.query('DELETE FROM students WHERE id=$1', [studentId]);
-  if (parentId) await pool.query('DELETE FROM parents WHERE id=$1', [parentId]);
+  if (parentId) {
+    await pool.query('DELETE FROM parent_line_uid_rebind_audit WHERE canonical_parent_id=$1', [parentId]);
+    await pool.query('DELETE FROM parents WHERE id=$1', [parentId]);
+  }
 }
 
 main().finally(async () => {

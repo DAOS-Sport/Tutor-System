@@ -77,6 +77,16 @@ async function cancelIfEligible(checkoutId, from, now) {
     await cancelLockedCheckout(client, {
       checkout, children, by: 'system', byUserId: null, reason: REASON, action: AUDIT_ACTION,
     });
+    // Keep the binding stable through commit and make an unbound cancellation terminal.
+    await client.query(
+      `WITH parent_binding AS (
+         SELECT line_uid, primary_venue_id FROM parents WHERE id = $1 FOR SHARE NOWAIT
+       )
+       INSERT INTO line_push_log (event, ref_id, venue_id, recipient_kind, status, reason)
+       SELECT $2, $3, primary_venue_id, 'parent', 'skipped', 'NO_LINE'
+         FROM parent_binding WHERE NULLIF(BTRIM(line_uid), '') IS NULL`,
+      [checkout.parent_id, EVENT, checkoutId],
+    );
     await client.query('COMMIT');
     return true;
   } catch (error) {
