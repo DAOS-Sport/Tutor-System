@@ -18,6 +18,8 @@ function fixture({ timeout=false, missingCode=false, conflict=false, readError=f
     getParentRecordByRagicId:async()=>({[F.Z01.PHONE]:parent.phone,[F.Z01.LINE_UID]:parent.line_uid}),
     parseZ01Students:()=> rows,
     getStudentByIdNumber:async(value)=>{if(readError)throw Object.assign(Error('timeout'),{code:'RAGIC_TIMEOUT'});return conflict?{[F.Z02.NAME]:'other',[F.Z02.PARENT_PHONE]:'other'}:value===remoteId?remote:null;},
+    getStudentByCode: async (code) => remote?.[F.Z02.STUDENT_CODE] === code ? remote : null,
+    getStudentRecordByRagicId: async (id) => remote?._ragicId === id ? remote : null,
     ragicWriter:{postFormPath:async(p,payload,meta)=>{
       writes++; assert.equal(p,'/source/42'); assert.equal(meta.params.doFormula,true);
       assert.equal(meta.params.checkLock,true); assert.equal(meta.params.doValidation,true);
@@ -35,8 +37,8 @@ function fixture({ timeout=false, missingCode=false, conflict=false, readError=f
   vm.runInContext(extract('function buildZ01StudentPayload(', 'async function getParentRecordByRagicId')
     +extract('function validateNewSourceStudent(', '// Append new source rows')
     +extract('async function getStudentByIdSpellings(', 'async function getStudentRecordByRagicId'),ctx);
-  const seed = (idNumber) => {
-    rows.push({name:student.name,id_number:idNumber,student_code:'existing-code'});
+  const seed = (idNumber, { hasSource = true } = {}) => {
+    if (hasSource) rows.push({name:student.name,id_number:idNumber,student_code:'existing-code'});
     remoteId=idNumber;
     remote={_ragicId:'91',[F.Z02.NAME]:student.name,[F.Z02.PARENT_PHONE]:parent.phone,[F.Z02.STUDENT_CODE]:'existing-code'};
   };
@@ -61,6 +63,15 @@ test('existing fullwidth source reconciles by its original spelling even with a 
   f.seed(' ａ１００ ０００００２ ');
   assert.equal((await f.run()).studentRecordIds[0], '91');
   assert.equal(f.writes(), 0);
+});
+test('a known Z02 record without a matching Z01 row never causes another append', async () => {
+  for (const identity of [{ student_code: 'existing-code' }, { ragic_record_id: '91' }]) {
+    const f = fixture();
+    Object.assign(f.student, identity);
+    f.seed('Ａ１ ２３４５６７８９', { hasSource: false });
+    await assert.rejects(f.run(), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    assert.equal(f.writes(), 0);
+  }
 });
 test('missing computed code never reports sync success',async()=>{const f=fixture({missingCode:true});await assert.rejects(f.run(),{code:'RAGIC_UNCONFIRMED_WRITE'});});
 test('foreign identity and failed duplicate checks never create',async()=>{

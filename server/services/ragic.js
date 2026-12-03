@@ -1000,7 +1000,7 @@ async function createParentWithStudentsInRagic({ parent, students = [], lineUid 
     const id = validateNewSourceStudent(student);
     if (seenStudentIds.has(id)) throw Object.assign(new Error('學員身分資料重複，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     seenStudentIds.add(id);
-    if (await getStudentByIdSpellings(student.id_number, id)) throw Object.assign(new Error('學員已有來源資料，請核對既有家庭'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
+    if (await findZ02ForSourceStudent(student, null, id)) throw Object.assign(new Error('學員已有來源資料，請核對既有家庭'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
   }
 
   const payload = {
@@ -1079,10 +1079,14 @@ async function syncParentStudentsStrict({ parent, students = [], ragicRecordId }
     if (!source) validateNewSourceStudent(student);
     if (seen.has(id)) throw Object.assign(new Error('學員身分資料重複，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     seen.add(id);
-    const remote = await getStudentByIdSpellings(source?.id_number, student.id_number, id);
+    const remote = await findZ02ForSourceStudent(student, source, id);
+    const remoteCode = String(remote?.[FIELD.Z02.STUDENT_CODE] || '').trim();
+    const remoteId = normalizeStudentIdNumber(remote?.[FIELD.Z02.ID_NUMBER]);
     if (remote && (
       String(remote[FIELD.Z02.NAME] || '').trim() !== String(student.name).trim() ||
-      String(remote[FIELD.Z02.PARENT_PHONE] || '').trim() !== phone
+      String(remote[FIELD.Z02.PARENT_PHONE] || '').trim() !== phone ||
+      (source?.student_code && remoteCode && remoteCode !== source.student_code) ||
+      (remoteId && remoteId !== id)
     )) throw Object.assign(new Error('學員已連結其他資料，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
     if (source) {
       if (source.name !== String(student.name).trim()) throw Object.assign(new Error('學員姓名不符，請核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
@@ -1106,11 +1110,7 @@ async function syncParentStudentsStrict({ parent, students = [], ragicRecordId }
   for (const { id, student } of ids) {
     const matches = rows.filter(row => normalizeStudentIdNumber(row.id_number) === id);
     const source = matches.length === 1 ? matches[0] : null;
-    let remote = source && await getStudentByIdSpellings(source.id_number, student.id_number, id);
-    if (source?.student_code && !remote) {
-      remote = student.ragic_record_id ? await getStudentRecordByRagicId(student.ragic_record_id) : null;
-      remote ||= await getStudentByCode(source.student_code);
-    }
+    const remote = source && await findZ02ForSourceStudent(student, source, id);
     const recordId = remote?._ragicId || remote?.ragicId;
     const code = String(remote?.[FIELD.Z02.STUDENT_CODE] || '').trim();
     const remoteId = normalizeStudentIdNumber(remote?.[FIELD.Z02.ID_NUMBER]);
@@ -1323,6 +1323,20 @@ async function getStudentByIdSpellings(...values) {
     match = row;
   }
   return match;
+}
+
+async function findZ02ForSourceStudent(student, source, id) {
+  const remote = await getStudentByIdSpellings(source?.id_number, student.id_number, id);
+  const linkedId = String(student.ragic_record_id || '').trim();
+  if (linkedId) {
+    const linked = remote || await getStudentRecordByRagicId(linkedId);
+    if (!linked || String(linked._ragicId || linked.ragicId || '') !== linkedId) {
+      throw Object.assign(new Error('既有學員連結無法確認'), { code: 'RAGIC_UNCONFIRMED_WRITE' });
+    }
+    return linked;
+  }
+  const code = source?.student_code || student.student_code;
+  return remote || (code ? await getStudentByCode(code) : null);
 }
 
 async function getStudentRecordByRagicId(ragicRecordId) {
