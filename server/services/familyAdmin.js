@@ -544,11 +544,16 @@ async function linkByStudent(c, { parentId, studentId, submitted, actor }) {
   const familyId = await familyIdForParent(c, target.parentId, { actor });
   await lockFamily(c, familyId);
   const { rows } = await c.query(
-    `SELECT id, parent_id, name FROM students WHERE ${studentIdNumberSql('id_number')} = $1 AND COALESCE(is_active, TRUE)
-      ORDER BY id FOR UPDATE`, [id]
+    `SELECT s.id, s.parent_id, s.name, fm.family_id
+       FROM students s
+       LEFT JOIN family_members fm ON fm.parent_id = s.parent_id AND fm.status = 'active'
+      WHERE ${studentIdNumberSql('s.id_number')} = $1 AND COALESCE(s.is_active, TRUE)
+      ORDER BY s.id FOR UPDATE OF s`, [id]
   );
-  if (rows.length !== 1 || rows[0].id !== target.id || rows[0].parent_id !== target.parentId || !nameMatches(rows[0].name, submitted?.name)) {
-    throw new FamilyError('STUDENT_IDENTITY_AMBIGUOUS', '無法唯一確認學員，請聯絡櫃台', 409);
+  const matches = rows.filter((row) => nameMatches(row.name, submitted?.name));
+  if (!matches.some((row) => row.id === target.id && row.parent_id === target.parentId)
+    || matches.some((row) => row.family_id !== familyId)) {
+    throw new FamilyError('STUDENT_ID_DUPLICATED', '無法唯一確認學員所在的家庭', 409);
   }
   const added = await addMember(c, { familyId, parentId, relationship: null, actor });
   const decisions = await resolveNewMemberDuplicates(c, { parentId, familyId, actor });

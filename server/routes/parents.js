@@ -596,6 +596,14 @@ router.patch('/me', requireParent, async (req, res) => {
   }
 });
 
+function studentIdDuplicated(res, canApplyFamily) {
+  return res.status(409).json({
+    error: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+    code: 'STUDENT_ID_DUPLICATED',
+    can_apply_family: canApplyFamily,
+  });
+}
+
 // 新增學員時身分證＋姓名對得上家人帳號下的孩子 → 綁進那個家庭（見 familyAdmin.linkByStudent）。
 // 回傳跟新增成功一樣的完整 profile，多一個 family_linked 讓畫面說明「已綁定」。
 async function linkToExistingChild(req, res, student, submitted) {
@@ -609,6 +617,7 @@ async function linkToExistingChild(req, res, student, submitted) {
     await c.query('ROLLBACK').catch(() => {});
     c.release();
     if (!(err instanceof familyAdmin.FamilyError)) throw err;
+    if (err.code === 'STUDENT_ID_DUPLICATED') return studentIdDuplicated(res, true);
     console.warn('[student-sync] 綁定家人的孩子失敗', { code: err.code });
     return res.status(409).json({
       error: err.code === 'ALREADY_IN_FAMILY'
@@ -665,10 +674,11 @@ router.post('/me/students', requireParent, async (req, res) => {
                  (ragic_record_id IS NOT NULL) DESC, created_at ASC`,
       [s.id_number, String(req.parent.id)]
     )).rows;
-    if (dupRows.filter((r) => r.is_active !== false).length > 1) {
+    const ownRows = dupRows.filter((r) => String(r.parent_id) === String(req.parent.id));
+    if (ownRows.filter((r) => r.is_active !== false).length > 1) {
       return ragicError(res, { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
     }
-    const own = dupRows.find((r) => String(r.parent_id) === String(req.parent.id)) || null;
+    const own = ownRows[0] || null;
     const others = dupRows.filter((r) => String(r.parent_id) !== String(req.parent.id));
     if (others.length && !(own && own.is_active !== false)) {
       // 家庭帳號（規格 §8、§14）：已在同一家庭 → 直接說明
@@ -684,13 +694,7 @@ router.post('/me/students', requireParent, async (req, res) => {
       const match = scope.enabled ? activeOthers.find((r) => nameMatches(r.name, s.name)) : null;
       if (match) return linkToExistingChild(req, res, match, s);
       // 對不上 → 前端改顯示「申請加入家庭」
-      if (!own) {
-        return res.status(409).json({
-          error: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
-          code: 'STUDENT_ID_DUPLICATED',
-          can_apply_family: scope.enabled,
-        });
-      }
+      if (!own) return studentIdDuplicated(res, scope.enabled);
     }
     if (own && own.is_active === false) {
       return res.status(409).json({

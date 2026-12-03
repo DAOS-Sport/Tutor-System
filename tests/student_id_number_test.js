@@ -57,21 +57,94 @@ test('團報可沿用同家庭舊證號，新證號仍須通過驗證', async ()
   );
 });
 
-test('團報的同號學員須由姓名及生日唯一確認，與資料回傳順序無關', async () => {
+test('團報的同號學員以姓名及生日確認，等同副本固定沿用一筆', async () => {
   const { resolveBoundStudents } = require('../server/routes/groupOrders').__test__;
-  const candidate = { id: 'selected', name: '合成相符', birth_date: '2020-02-03' };
-  const other = { id: 'other', name: '合成另一位', birth_date: '2020-02-03' };
+  const candidate = { id: 'selected', parent_id: 'parent', name: '合成相符', birth_date: '2020-02-03' };
+  const copy = { ...candidate, id: 'earlier-copy', parent_id: 'other-parent' };
+  const otherName = { ...copy, name: '合成另一位' };
+  const otherBirthDate = { ...copy, birth_date: '2020-02-05' };
   const submitted = { ...candidate, id_number: 'FIX-1081' };
-  for (const rows of [[candidate, other], [other, candidate]]) {
-    const client = { query: async (sql) => {
+  const resolve = (rows, input = submitted, parentId = 'parent') => {
+    const client = { query: async (sql, [scope]) => {
       assert.match(sql, /translate\(id_number,/);
       assert.doesNotMatch(sql, /LIMIT 1/);
+      assert.ok(scope.includes('parent') && scope.includes('other-parent'));
       return { rows };
     } };
-    assert.deepEqual((await resolveBoundStudents(client, 'parent', [], [submitted])).ids, [candidate.id]);
-    await assert.rejects(resolveBoundStudents(client, 'parent', [], [{ ...submitted, birth_date: '2020-02-04' }]),
-      { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+    return resolveBoundStudents(client, parentId, [], [input], ['parent', 'other-parent']);
+  };
+  for (const rows of [[candidate, copy], [copy, candidate]]) {
+    const own = await resolve(rows);
+    assert.deepEqual(own.ids, [candidate.id]);
+    assert.deepEqual(own.createdForRagic, []);
+    assert.deepEqual((await resolve(rows, submitted, 'fixture-carer')).ids, [copy.id]);
+    await assert.rejects(resolve(rows, { ...submitted, id_number: 'LEGACY' }), { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
   }
+  for (const other of [otherName, otherBirthDate]) {
+    for (const rows of [[candidate, other], [other, candidate]]) {
+      assert.deepEqual((await resolve(rows)).ids, [candidate.id]);
+      await assert.rejects(resolve(rows, { ...submitted, birth_date: '2020-02-04' }),
+        { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+    }
+  }
+  await assert.rejects(resolve([candidate, { ...copy, name: '合成相符 ' }]), { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+});
+
+test('LIFF 個人頁用姓名及證號確定唯一家庭，跨家庭歧義保留申請入口', async (t) => {
+  const { pool } = require('../server/models/db');
+  const profile = require('../server/services/familyProfile');
+  const scope = require('../server/services/familyScope');
+  const notify = require('../server/services/familyNotify');
+  const router = require('../server/routes/parents');
+  const handler = router.stack.find(({ route }) => route?.path === '/me/students' && route.methods.post).route.stack.at(-1).handle;
+  const carer = { id: 'fixture-carer', name: '合成照顧者', line_uid: 'U' + 'a'.repeat(32), is_active: true };
+  const body = { name: '合成學員甲', id_number: 'FIX-3081', birth_date: '2020-02-03' };
+  const first = { ...body, id: 'fixture-student-a', parent_id: 'fixture-parent-a', family_id: 'fixture-family-a', is_active: true };
+  const second = { ...first, id: 'fixture-student-b', parent_id: 'fixture-parent-b' };
+  const selected = (rows = []) => ({ rows, rowCount: rows.length });
+  const members = [];
+  let candidates;
+  const query = async (sql, args = []) => {
+    if (sql.includes('ORDER BY (parent_id::text = $2)')
+      || (sql.includes('FOR UPDATE OF s') && sql.includes('translate(s.id_number,'))) {
+      return selected(candidates);
+    }
+    if (sql.includes('FROM students s WHERE s.id')) return selected(candidates.filter((row) => row.id === args[0]));
+    if (sql.includes('FROM family_members fm JOIN families')) {
+      return selected(candidates.filter((row) => row.parent_id === args[0]));
+    }
+    if (sql.includes('SELECT * FROM families')) return selected([{ id: args[0], status: 'active' }]);
+    if (sql.includes('INSERT INTO family_members')) { members.push(args.slice(0, 2)); return selected(); }
+    if (sql.includes('INSERT INTO family_audit_logs')) return selected([{ id: 'fixture-audit' }]);
+    if (sql.includes('FROM parents WHERE id')) return selected([args[0] === carer.id ? carer : { name: '合成家長' }]);
+    if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE SAVEPOINT)\b/.test(sql)
+      || sql.includes('SELECT mine.id AS mine_id') || sql.includes('WHERE parent_id = $1')) return selected();
+    throw new Error('unexpected SQL in family link test');
+  };
+  t.mock.method(pool, 'query', query);
+  t.mock.method(pool, 'connect', async () => ({ query, release() {} }));
+  t.mock.method(scope, 'forRequest', async () => ({ enabled: true, parentIds: [carer.id] }));
+  t.mock.method(profile, 'familyBlock', async () => null);
+  t.mock.method(notify, 'sendNotices', async () => {});
+
+  const addStudent = async (rows) => {
+    candidates = rows;
+    members.length = 0;
+    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; } };
+    await handler({ body, parent: { id: carer.id, lineUid: carer.line_uid } }, res);
+    return res;
+  };
+  for (const rows of [[first, second], [first, { ...second, name: '合成學員乙', family_id: 'fixture-family-b' }]]) {
+    const res = await addStudent(rows);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.family_linked.student_name, body.name);
+    assert.deepEqual(members, [[first.family_id, carer.id]]);
+  }
+  const res = await addStudent([first, { ...second, family_id: 'fixture-family-b' }]);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.code, 'STUDENT_ID_DUPLICATED');
+  assert.equal(res.body.can_apply_family, true);
+  assert.deepEqual(members, []);
 });
 
 test('LIFF 家長新增與編輯孩子使用共用證號格式', async () => {
