@@ -3,6 +3,7 @@ import PageHeader from '../components/PageHeader';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useToast } from '../context/ToastContext';
 import { settingsApi } from '../api/settings';
+import DateTimePicker from '../../../shared/DateTimePicker.jsx';
 
 const FIELDS = [
   { key: 'sessions_per_period',     label: '每期堂數',          type: 'number', min: 1,  max: 24,  hint: '一期課程包含幾堂' },
@@ -27,6 +28,7 @@ const PUSH_DEFAULTS = {
   push_max_per_hour: '50',
   push_event_checkin_confirmed_coach: '0',
   push_event_family_changed: '0',
+  push_event_checkout_auto_cancel: '0',
 };
 
 const PUSH_TOGGLES = [
@@ -38,6 +40,8 @@ const PUSH_TOGGLES = [
     hint: '教練端目前唯一的推播事件（走 dreams400）' },
   { key: 'push_event_family_changed', label: '家庭異動 → 通知家庭成員',
     hint: '建立家庭、家人加入／移出、合併申請送出與審核結果' },
+  { key: 'push_event_checkout_auto_cancel', label: '未繳費自動取消 → 通知家長',
+    hint: '訂單成立滿 72 小時仍未付款、被系統取消時，通知家長重新下單' },
 ];
 const PUSH_NUMBERS = [
   { key: 'push_max_per_hour', label: '每小時送出上限', type: 'number', min: 0, max: 1000,
@@ -46,6 +50,15 @@ const PUSH_NUMBERS = [
 const PUSH_KEYS = [...PUSH_TOGGLES, ...PUSH_NUMBERS].map((f) => f.key);
 const PUSH_EVENT_KEYS = PUSH_TOGGLES.filter((f) => f.key.startsWith('push_event_')).map((f) => f.key);
 
+// 未繳費自動取消的生效時間：後端存 epoch 毫秒，新版第一次啟動時自動寫入。
+const AUTO_CANCEL_FROM = 'checkout_auto_cancel_from_ms';
+function toLocalInput(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function SettingsPage() {
   const toast = useToast();
   // draft 一律存「字串」讓使用者能正常輸入小數（例 0.10 / 0.1）
@@ -53,6 +66,8 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // 畫面只到分；沒改過就不送，避免儲存其他設定時把秒數截掉。
+  const [loadedFrom, setLoadedFrom] = useState('');
 
   useEffect(() => {
     settingsApi.get().then((d) => {
@@ -61,6 +76,8 @@ export default function SettingsPage() {
       // 沒有設定列時要顯示 pushGate 實際生效的預設，不能留空白 ——
       // 空白會讓人以為「還沒設定」，一按儲存就把想像中的值寫進去。
       for (const k of PUSH_KEYS) obj[k] = String(d[k] ?? PUSH_DEFAULTS[k]);
+      obj[AUTO_CANCEL_FROM] = toLocalInput(Number(d[AUTO_CANCEL_FROM]));
+      setLoadedFrom(obj[AUTO_CANCEL_FROM]);
       setDraft(obj);
     }).catch((e) => {
       // 不能用空白預設值頂替（誤存會洗掉真實參數）→ 顯示錯誤頁 + 重新載入按鈕
@@ -112,12 +129,22 @@ export default function SettingsPage() {
       parsed[f.key] = n;
     }
     for (const k of PUSH_KEYS) parsed[k] = Number(draft[k] ?? PUSH_DEFAULTS[k]);
+    if (draft[AUTO_CANCEL_FROM] !== loadedFrom) {
+      const ms = new Date(draft[AUTO_CANCEL_FROM]).getTime();
+      if (!Number.isFinite(ms)) {
+        toast.error('「自動取消生效時間」格式不正確');
+        return;
+      }
+      parsed[AUTO_CANCEL_FROM] = ms;
+    }
     setBusy(true);
     try {
       const res = await settingsApi.update(parsed);
       const obj = {};
       for (const f of FIELDS) obj[f.key] = String(res[f.key] ?? '');
       for (const k of PUSH_KEYS) obj[k] = String(res[k] ?? PUSH_DEFAULTS[k]);
+      obj[AUTO_CANCEL_FROM] = toLocalInput(Number(res[AUTO_CANCEL_FROM]));
+      setLoadedFrom(obj[AUTO_CANCEL_FROM]);
       setDraft(obj);
       toast.success('系統設定已儲存');
     } catch {
@@ -158,6 +185,20 @@ export default function SettingsPage() {
             {f.hint && <p className="mt-1 text-xs text-gray-500">{f.hint}</p>}
           </div>
         ))}
+      </div>
+
+      <div className="mt-6 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+        <h3 className="text-sm font-bold text-gray-800">未繳費訂單自動取消</h3>
+        <label className="mt-3 mb-1 block text-sm font-medium text-gray-700">生效時間</label>
+        <div className="md:w-80">
+          <DateTimePicker mode="datetime" value={draft[AUTO_CANCEL_FROM]}
+            onChange={(v) => setField(AUTO_CANCEL_FROM, v)} placeholder="尚未寫入" />
+        </div>
+        <p className="mt-1 text-xs text-gray-500">
+          {loadedFrom
+            ? '這個時間之後成立、滿 72 小時仍未付款的訂單會自動取消；之前的舊單不受影響。新版第一次啟動時自動寫入。'
+            : '尚未寫入：新版第一次啟動後會自動寫入當下時間。'}
+        </p>
       </div>
 
       {/* 推播安全閥。獨立成一張卡是刻意的：它跟上面那些「計算規則」性質完全不同，

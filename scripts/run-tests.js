@@ -257,6 +257,7 @@ const DB = [
   'tests/e2e/rules_20261014_d18_booking_cancel.js',
   'tests/parent_identity_closure_test.js',
   'tests/push_gate_test.js',
+  'tests/checkout_auto_cancel_db_test.js',
   'tests/ragic_incremental_sync_test.js',
   'tests/ragic_z03_clean_delete_test.js',
   'tests/ragic_z03_tombstone_test.js',

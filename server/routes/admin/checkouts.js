@@ -5,9 +5,8 @@ const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../m
 // F-A06：權限改由「角色權限管理」的設定決定，不再寫死角色清單。
 const { requireResource } = require('../../middlewares/requireResource');
 const ragicWriteback = require('../../services/ragicWriteback');
-const promotions = require('../../services/promotions');
 const { logGroupOrderAudit } = require('../../services/groupOrderAudit');
-const { CHECKOUT_STATUS, readCheckout } = require('../../services/checkouts');
+const { CHECKOUT_STATUS, readCheckout, cancelLockedCheckout } = require('../../services/checkouts');
 const {
   checkoutFamilyKey,
   groupCheckoutFamilies,
@@ -683,43 +682,9 @@ router.post('/:checkoutId/cancel', requireAdminAuth, AMS, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: '此付款單含有非待對帳子訂單，無法取消' });
     }
-    for (const row of children.rows) {
-      await promotions.revertUsage({ adminEnrollmentId: row.id }, client);
-      await client.query(
-        `INSERT INTO admin_enrollment_audit_logs (enrollment_id, action, by_user, reason)
-         VALUES ($1, $2, $3, $4)`,
-        [row.id, `取消 checkout（原始狀態：${row.status}）`, by, reason]
-      );
-    }
-    await client.query(
-      `UPDATE admin_enrollments SET status = 'cancelled', updated_at = NOW() WHERE checkout_id = $1`,
-      [req.params.checkoutId]
-    );
-    await client.query(
-      `UPDATE checkout_sessions
-          SET payment_status = 'cancelled',
-              current_route_state = 'cancelled',
-              audit_log = COALESCE(audit_log, '[]'::jsonb) ||
-                jsonb_build_array(jsonb_build_object(
-                  'at', NOW(),
-                  'action', 'checkout_cancelled',
-                  'by', $2::text,
-                  'by_user_id', $3::text,
-                  'reason', $4::text,
-                  'from_payment_status', $5::text,
-                  'from_route_state', $6::text
-                )),
-              updated_at = NOW()
-        WHERE checkout_id = $1`,
-      [
-        req.params.checkoutId,
-        by,
-        byUserId,
-        reason,
-        checkoutRow.payment_status,
-        checkoutRow.current_route_state || checkoutRow.payment_status,
-      ]
-    );
+    await cancelLockedCheckout(client, {
+      checkout: checkoutRow, children: children.rows, by, byUserId, reason,
+    });
     await client.query('COMMIT');
     res.json(await readCheckout(pool, req.params.checkoutId));
   } catch (err) {

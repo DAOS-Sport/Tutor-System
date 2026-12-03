@@ -430,6 +430,9 @@ process.once('SIGINT', () => shutdown('SIGINT'));
     initCronJobs();
     // 對帳通知信補寄：RECONCILE_MAIL_SWEEP=1 才排程，預設什麼都不做。
     require('./services/reconcileMailSweep').startReconcileMailSweep();
+    // 未繳費訂單滿 72 小時自動取消：第一次啟動把生效時間寫進 admin_settings，之後重啟不變。
+    require('./services/checkoutAutoCancel').startCheckoutAutoCancel()
+      .catch((err) => console.warn('[checkout auto cancel] start failed:', err.message));
     // 背景預壓前端資產（依序、不阻塞 listen）；沒壓到的檔案第一次被請求時才壓。
     (async () => {
       for (const [name, router] of Object.entries(FRONTEND_ROUTERS)) {
