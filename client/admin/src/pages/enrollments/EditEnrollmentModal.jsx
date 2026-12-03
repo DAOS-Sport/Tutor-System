@@ -147,6 +147,13 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
     const studentList = students.split(/[、,，\n]/).map((s) => s.trim()).filter(Boolean);
     const extraPhoneList = extraPhones.split(/[\n,，]/).map((p) => p.trim()).filter(Boolean);
 
+    const updatedPrices = {};
+    const originalAmount = Number(originalPrice);
+    const finalAmount = Number(finalPrice);
+    // 未改的金額交由 PATCH 保留資料庫現值，避免舊表單覆蓋另一分頁的變更。
+    if (originalAmount !== Number(enrollment.original_price)) updatedPrices.original_price = originalAmount;
+    if (finalAmount !== Number(enrollment.final_price)) updatedPrices.final_price = finalAmount;
+
     setBusy(true);
     try {
       const updated = await enrollmentsApi.update(enrollment.id, {
@@ -156,8 +163,7 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
         venue_id:             venueId,
         coach_id:             coachId,
         course_type:          Number(courseType),
-        original_price:       Number(originalPrice),
-        final_price:          Number(finalPrice),
+        ...updatedPrices,
         transfer_last_5:      transferLast5.trim(),
         extra_parent_phones:  extraPhoneList,
         notes:                notes.trim() || null,

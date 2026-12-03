@@ -12,7 +12,7 @@ const { transformSync } = adminRequire('esbuild');
 const file = path.join(admin, 'src/pages/enrollments/EditEnrollmentModal.jsx');
 const { code } = transformSync(fs.readFileSync(file, 'utf8'), { loader: 'jsx', format: 'cjs' });
 
-function renderEditor(enrollment) {
+function renderEditor(enrollment, persist = (payload) => payload) {
   const state = [];
   const updates = [];
   let cursor = 0;
@@ -29,7 +29,7 @@ function renderEditor(enrollment) {
     },
     '../../api/enrollments': {
       enrollmentsApi: {
-        async update(_id, payload) { updates.push(payload); return payload; },
+        async update(_id, payload) { updates.push(payload); return persist(payload); },
       },
     },
     '../../api/venues': {},
@@ -67,17 +67,27 @@ function descendants(node, matches) {
   ];
 }
 
-async function submit(originalPrice, finalPrice, editedPrices = []) {
-  const { render, updates } = renderEditor({ original_price: originalPrice, final_price: finalPrice });
+async function submitEditor({ render, updates }, editedPrices, changeCoach = true) {
   const initial = render();
-  const [coach] = descendants(initial, (node) => node.props.value === 'original-coach');
-  coach.props.onChange('replacement-coach');
+  if (changeCoach) {
+    const [coach] = descendants(initial, (node) => node.props.value === 'original-coach');
+    coach.props.onChange('replacement-coach');
+  }
   const inputs = descendants(initial, (node) => node.props.type === 'number');
   assert.equal(inputs.length, 2);
   editedPrices.forEach((value, index) => inputs[index].props.onChange(value));
   const [form] = descendants(render(), (node) => node.type === 'form');
   await form.props.onSubmit({ preventDefault() {} });
-  return updates.map(({ original_price, final_price, coach_id }) => [original_price, final_price, coach_id]);
+  return updates;
+}
+
+async function submit(originalPrice, finalPrice, editedPrices = []) {
+  const snapshot = { original_price: originalPrice, final_price: finalPrice };
+  const updates = await submitEditor(renderEditor(snapshot), editedPrices);
+  return updates.map((patch) => {
+    const saved = { ...snapshot, ...patch };
+    return [Number(saved.original_price), Number(saved.final_price), saved.coach_id];
+  });
 }
 
 test('原本零元的單保持零元並儲存新教練', async () => {
@@ -106,4 +116,29 @@ test('原本零元的各欄留空或填負數都擋下', async () => {
 test('原始金額空白時不視為零元', async () => {
   assert.deepEqual(await submit(null, 0, ['0', '0']), []);
   assert.deepEqual(await submit(0, '', ['0', '0']), []);
+});
+
+test('兩個分頁編輯同單時，改教練保留另一分頁已儲存的價格', async () => {
+  const scenarios = [
+    { initial: [0, 1000], edit: ['500'], expected: [500, 1000], field: 'original_price' },
+    { initial: [1200, 0], edit: [, '1000'], expected: [1200, 1000], field: 'final_price' },
+  ];
+  const actual = [];
+  const expected = [];
+  for (const { initial, edit, expected: amounts, field } of scenarios) {
+    const order = { original_price: initial[0], final_price: initial[1] };
+    const persist = (patch) => Object.assign(order, patch);
+    const tabA = renderEditor({ ...order }, persist);
+    const tabB = renderEditor({ ...order }, persist);
+    tabA.render();
+
+    const [patchB] = await submitEditor(tabB, edit, false);
+    const afterB = [order.original_price, order.final_price];
+    const [patchA] = await submitEditor(tabA, []);
+    const afterA = [order.original_price, order.final_price];
+    const priceKeys = (patch) => Object.keys(patch).filter((key) => key === 'original_price' || key === 'final_price');
+    actual.push({ afterB, afterA, tabB: priceKeys(patchB), tabA: priceKeys(patchA), coach: order.coach_id });
+    expected.push({ afterB: amounts, afterA: amounts, tabB: [field], tabA: [], coach: 'replacement-coach' });
+  }
+  assert.deepEqual(actual, expected);
 });
