@@ -66,7 +66,7 @@ const STUDENT_EDIT_FIELDS = [
   ['name_raw', '學生姓名'],
   ['birth_date_raw', '出生年月日'],
   ['gender_raw', '性別'],
-  ['id_number_raw', '身分證字號'],
+  ['id_number_raw', '身分證／居留證／護照號碼'],
   ['blood_type_raw', '血型'],
   ['age_raw', '歲數'],
   ['student_code_raw', '學員編號'],
@@ -241,7 +241,7 @@ function StudentRawTable({ students, muted = false }) {
         <thead>
           <tr className="text-left text-gray-500">
             <th className="pr-2">姓名</th><th className="pr-2">學員身分</th><th className="pr-2">出生年月日</th>
-            <th className="pr-2">性別</th><th className="pr-2">身分證字號</th><th className="pr-2">血型</th><th>登記電話</th>
+            <th className="pr-2">性別</th><th className="pr-2">身分證／居留證／護照號碼</th><th className="pr-2">血型</th><th>登記電話</th>
           </tr>
         </thead>
         <tbody>

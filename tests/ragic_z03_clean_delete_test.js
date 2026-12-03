@@ -65,12 +65,27 @@ async function reingest(raw) {
 
 async function testStudentCleanDelete() {
   const { family, students } = await seedFamily();
+  const oldId = ' ＺＺ－Ｘ ';
+  await pool.query('UPDATE ragic_z03_students SET id_number_raw=$2 WHERE id=$1', [students[0].id, oldId]);
+  const child = { id: students[0].id, name_raw: students[0].name_raw, seq_raw: '1' };
   const oneLeft = await ragicAdmin.saveZ03RecordDraft(family.id, {
     record: {},
-    students: [{ id: students[0].id, name_raw: students[0].name_raw, seq_raw: '1' }],
+    students: [{ ...child, id_number_raw: oldId }],
   }, 'test-admin');
   assert.strictEqual(oneLeft.item.students.length, 1, 'N students minus one must equal N-1');
   assert.strictEqual(String(oneLeft.item.students[0].id), String(students[0].id));
+  assert.strictEqual(oneLeft.item.students[0].id_number_raw, oldId, 'unchanged legacy ID retains its database value');
+
+  const updated = await ragicAdmin.saveZ03RecordDraft(family.id, {
+    students: [{ ...child, id_number_raw: '　ｔｅｓｔ　－ ００１　' }],
+  }, 'test-admin');
+  assert.strictEqual(updated.item.students[0].id_number_raw, 'TEST-001');
+  await assert.rejects(
+    ragicAdmin.saveZ03RecordDraft(family.id, { students: [{ ...child, id_number_raw: 'TEST-ONLY' }] }, 'test-admin'),
+    { code: 'STUDENT_ID_NUMBER_INVALID' }
+  );
+  const saved = await pool.query('SELECT id_number_raw FROM ragic_z03_students WHERE id=$1', [child.id]);
+  assert.strictEqual(saved.rows[0].id_number_raw, 'TEST-001');
 
   const empty = await ragicAdmin.saveZ03RecordDraft(family.id, {
     record: {},

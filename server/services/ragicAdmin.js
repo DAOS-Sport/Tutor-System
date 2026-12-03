@@ -24,6 +24,7 @@ const ragic = require('./ragic');
 const parentSync = require('./parentSync');
 const line = require('./line');
 const { maskPhone } = require('../utils/piiMask');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { cleanVenueList } = require('./coachVenueScope');
 const { normalizePhone, normalizeStudentName, isCanonicalMobilePhone } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
@@ -3503,7 +3504,7 @@ function getZ03UpgradeMissingFields(row) {
     if (!student.id_number && !student.student_code) {
       missing.push({
         key: `students.${position - 1}.student_code`,
-        label: `編輯時第 ${position} 位學員「${student.name}」的學員編號或身分證字號`,
+        label: `編輯時第 ${position} 位學員「${student.name}」的學員編號或證號`,
       });
     }
   });
@@ -3942,15 +3943,16 @@ async function saveZ03RecordDraft(id, payload = {}, adminUsername = null) {
 
     if (studentsProvided) {
       const existingRows = (await client.query(
-        `SELECT id, source_row_key FROM ragic_z03_students
+        `SELECT id, source_row_key, id_number_raw FROM ragic_z03_students
           WHERE z03_record_id = $1 FOR UPDATE`,
         [id]
       )).rows;
-      const existingIds = new Set(existingRows.map((row) => String(row.id)));
+      const existingById = new Map(existingRows.map((row) => [String(row.id), row]));
       const submittedIds = new Set();
       for (const student of studentsIn) {
         const sid = String(student?.id || '').trim();
-        if (!sid || !existingIds.has(sid)) {
+        const before = existingById.get(sid);
+        if (!before) {
           throw new Error('學員資料不屬於這筆 Z03 記錄，請重新整理後再試');
         }
         if (submittedIds.has(sid)) throw new Error('學員資料重複，請重新整理後再試');
@@ -3958,10 +3960,18 @@ async function saveZ03RecordDraft(id, payload = {}, adminUsername = null) {
         const sSet = [];
         const sVals = [sid, id];
         for (const field of Z03_STUDENT_UPDATE_FIELDS) {
-          if (Object.prototype.hasOwnProperty.call(student, field)) {
+          if (!Object.prototype.hasOwnProperty.call(student, field)) continue;
+          if (field === 'id_number_raw') {
+            const idNumber = normalizeStudentIdNumber(student[field]);
+            if (idNumber === normalizeStudentIdNumber(before.id_number_raw)) continue;
+            if (idNumber && !isValidStudentIdNumber(idNumber)) {
+              throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
+            }
+            sVals.push(idNumber);
+          } else {
             sVals.push(_cleanText(student[field], 255));
-            sSet.push(`${field} = $${sVals.length}`);
           }
+          sSet.push(`${field} = $${sVals.length}`);
         }
         if (sSet.length) {
           await client.query(
