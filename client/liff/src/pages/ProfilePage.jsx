@@ -8,6 +8,7 @@ import { venuesApi } from '../api/venues';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatPlainDate, normalizeGender } from '../utils/format';
+import studentIdNumber from '@student-id-number';
 // Collapsible 原本定義在本檔案底部，教練端個人頁要用同一個外觀，已抽到共用元件。
 import Collapsible from '../components/Collapsible';
 import ConfirmModal from '../components/ConfirmModal';
@@ -21,7 +22,6 @@ const inputCls = 'w-full rounded-lg border border-gray-200 px-3 py-2 text-sm out
 const errCls = 'border-brand-error bg-brand-error/5 focus:border-brand-error';
 const fieldCls = (hasErr) => `${inputCls} ${hasErr ? errCls : ''}`;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const TW_ID_RE = /^[A-Z][12]\d{8}$/;
 
 // 家長必填欄位：姓名 / 館別 / 性別 / Email（身分欄位已移除，後端統一預設「一般身分」）
 function validateParent(f) {
@@ -34,12 +34,15 @@ function validateParent(f) {
   return e;
 }
 
-// 學員必填欄位：姓名 / 身分證字號 / 出生年月日
-function validateStudent(f) {
+// 學員必填欄位：姓名 / 證號 / 出生年月日
+function validateStudent(f, previousId) {
   const e = {};
   if (!String(f.name || '').trim()) e.name = '必填';
-  if (!String(f.id_number || '').trim()) e.id_number = '必填';
-  else if (!TW_ID_RE.test(f.id_number.trim().toUpperCase())) e.id_number = '身分證格式有誤';
+  const id = studentIdNumber.normalizeStudentIdNumber(f.id_number);
+  if (!id) e.id_number = '必填';
+  else if (id !== studentIdNumber.normalizeStudentIdNumber(previousId) && !studentIdNumber.isValidStudentIdNumber(id)) {
+    e.id_number = studentIdNumber.STUDENT_ID_FORMAT_ERROR;
+  }
   if (!String(f.birth_date || '').trim()) e.birth_date = '必填';
   return e;
 }
@@ -67,8 +70,8 @@ function syncErrMsg(e, context = 'parent') {
     EMAIL_INVALID: 'Email 格式有誤',
     VENUE_NOT_FOUND: '館別不存在，請重新選擇',
     STUDENT_INACTIVE_CONTACT_COUNTER: '此學員曾由櫃台停用或移除，請聯絡客服協助恢復或重新建檔。',
-    STUDENT_ID_DUPLICATED: '此身分證字號已有學員資料，請確認後再試；若需協助請聯絡客服。',
-    STUDENT_ID_NUMBER_EXISTS: '此身分證字號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+    STUDENT_ID_DUPLICATED: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+    STUDENT_ID_NUMBER_EXISTS: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
     STUDENT_IN_FAMILY: '這位孩子已在您的家庭中，不需要再新增。',
     FAMILY_LINK_FAILED: e?.response?.data?.error || '這位孩子登記在另一位家長的帳號下，目前無法自動綁定，請聯絡櫃台協助。',
     Z01_INCOMPLETE: context === 'student'
@@ -258,7 +261,8 @@ export default function ProfilePage() {
   async function saveStudent(e) {
     e.preventDefault();
     if (guide) return;
-    const errs = validateStudent(studentForm);
+    const previousId = students.find((student) => student.id === editingId)?.id_number;
+    const errs = validateStudent(studentForm, previousId);
     if (Object.keys(errs).length) {
       setStudentErrors(errs);
       setValidationNotice('填好的內容都還在，請補齊或修正紅框欄位後再儲存。');
@@ -296,6 +300,10 @@ export default function ProfilePage() {
       }
     } catch (err) {
       const data = err?.response?.data;
+      if (data?.code === 'STUDENT_ID_NUMBER_INVALID') {
+        setStudentErrors({ id_number: data.error });
+        return;
+      }
       if (data?.code === 'STUDENT_ID_DUPLICATED' && data?.can_apply_family && !editingId) {
         setDupApply({ student_name: studentForm.name, parent_phone: '' });
         return;
@@ -428,8 +436,8 @@ export default function ProfilePage() {
                 <Field label="姓名" required error={studentErrors.name}>
                   <input className={fieldCls(studentErrors.name)} value={studentForm.name} onChange={(e) => setStudentField('name', e.target.value)} />
                 </Field>
-                <Field label="身分證字號" required error={studentErrors.id_number}>
-                  <input className={fieldCls(studentErrors.id_number)} value={studentForm.id_number} onChange={(e) => setStudentField('id_number', e.target.value.toUpperCase())} />
+                <Field label="身分證／居留證／護照號碼" required error={studentErrors.id_number}>
+                  <input className={fieldCls(studentErrors.id_number)} value={studentForm.id_number} onChange={(e) => setStudentField('id_number', e.target.value)} />
                 </Field>
                 <Field label="出生年月日" required error={studentErrors.birth_date}>
                   <DateTimePicker value={studentForm.birth_date} max={todayTaipeiYMD()}

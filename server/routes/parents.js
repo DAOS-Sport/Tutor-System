@@ -17,6 +17,8 @@ const ragicWriteback = require('../services/ragicWriteback');
 const { refreshParentMirrorFromRagic, ParentRefreshError, assertZ01Complete } = require('../services/parentRefresh');
 const { diffChanges, writeStudentAudit, parentActor } = require('../services/studentAudit');
 const { formatPlainDate } = require('../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
+const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const familyProfile = require('../services/familyProfile');
 const familyScope = require('../services/familyScope');
 const familyAdmin = require('../services/familyAdmin');
@@ -29,7 +31,6 @@ const router = express.Router();
 const SYNC_THROTTLE_MS = Number(process.env.PARENT_SYNC_THROTTLE_MS) || 5 * 60 * 1000;
 
 const TW_PHONE = /^09\d{8}$/;
-const TW_ID = /^[A-Z][12]\d{8}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const BLOOD_TYPES = new Set(['A', 'B', 'O', 'AB', '不清楚']);
 const STUDENT_REFRESH_PENDING_CODES = new Set([
@@ -58,7 +59,7 @@ function cleanBloodType(v) {
 
 function cleanStudentInput(body) {
   const name = cleanText(body?.name, 100);
-  const idNumber = cleanText(body?.id_number, 20).toUpperCase();
+  const idNumber = normalizeStudentIdNumber(body?.id_number);
   return {
     name,
     id_number: idNumber,
@@ -78,15 +79,16 @@ function sameStudentValue(a, b) {
 
 function ragicStudentMatchesExpected(rows, expected, ragicRecordId = null) {
   if (!expected) return true;
-  const idNum = String(expected.id_number || '').trim().toUpperCase();
+  const idNum = normalizeStudentIdNumber(expected.id_number);
   const rid = ragicRecordId ? String(ragicRecordId).trim() : '';
-  const found = (rows || []).find((row) => (
-    (rid && String(row?.ragic_record_id || '').trim() === rid) ||
-    (idNum && String(row?.id_number || '').trim().toUpperCase() === idNum)
-  ));
+  const byRecord = rid ? (rows || []).filter((row) => String(row?.ragic_record_id || '').trim() === rid) : [];
+  const candidates = byRecord.length ? byRecord : (rows || []).filter((row) =>
+    isValidStudentIdNumber(idNum) && normalizeStudentIdNumber(row?.id_number) === idNum);
+  const found = candidates.length === 1 ? candidates[0] : null;
   if (!found) return false;
+  if (rid && found.ragic_record_id && String(found.ragic_record_id).trim() !== rid) return false;
   if (!sameStudentValue(found.name, expected.name)) return false;
-  if (idNum && String(found.id_number || '').trim().toUpperCase() !== idNum) return false;
+  if (idNum && normalizeStudentIdNumber(found.id_number) !== idNum) return false;
   if (expected.birth_date && isoDate(found.birth_date) !== isoDate(expected.birth_date)) return false;
   if (expected.gender && ragic.normalizeGender(found.gender) !== ragic.normalizeGender(expected.gender)) return false;
   if (expected.blood_type && String(found.blood_type || '').trim() !== String(expected.blood_type || '').trim()) return false;
@@ -169,9 +171,12 @@ function ragicError(res, err) {
   if (err.code === 'RAGIC_TIMEOUT') {
     return res.status(504).json({ error: 'Ragic 回應較慢，請稍候片刻再試一次。', code: 'RAGIC_TIMEOUT' });
   }
+  if (err.code === 'STUDENT_IDENTITY_AMBIGUOUS') {
+    return res.status(409).json({ error: '此證號無法唯一確認學員，請聯絡櫃台協助。', code: err.code });
+  }
   if (err.code === 'STUDENT_ID_DUPLICATED' || err.code === 'STUDENT_ID_NUMBER_EXISTS') {
     return res.status(409).json({
-      error: '此身分證字號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+      error: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
       code: err.code,
     });
   }
@@ -242,6 +247,7 @@ async function parentForStrictStudentSync(parent, lineUid) {
 async function persistStudentMirrorAfterRagic({ parentId, studentId = null, student, sync = null, markSynced = false }) {
   const z02Id = sync?.z02?.ragicRecordId ? String(sync.z02.ragicRecordId) : null;
   const parentRagicId = sync?.parentRagicRecordId ? String(sync.parentRagicRecordId) : null;
+  const normalizedId = normalizeStudentIdNumber(student.id_number);
   let savedId = studentId;
   const syncedSql = markSynced ? 'NOW()' : 'NULL';
   const client = await pool.connect();
@@ -256,15 +262,6 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
       );
       if (!current.rowCount) savedId = null;
     }
-    if (!savedId && student.id_number) {
-      const existing = await client.query(
-        `SELECT id FROM students
-          WHERE parent_id = $1 AND id_number = $2 AND COALESCE(is_active, TRUE) = TRUE
-          LIMIT 1`,
-        [parentId, student.id_number]
-      );
-      if (existing.rowCount) savedId = existing.rows[0].id;
-    }
     if (!savedId && z02Id) {
       const existing = await client.query(
         `SELECT id FROM students
@@ -272,6 +269,21 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
           LIMIT 1`,
         [parentId, z02Id]
       );
+      if (existing.rowCount) savedId = existing.rows[0].id;
+    }
+    if (!savedId && normalizedId) {
+      if (!isValidStudentIdNumber(normalizedId)) {
+        throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
+      }
+      const existing = await client.query(
+        `SELECT id FROM students
+          WHERE parent_id = $1 AND ${studentIdNumberSql('id_number')} = $2 AND COALESCE(is_active, TRUE) = TRUE
+          ORDER BY id FOR UPDATE`,
+        [parentId, normalizedId]
+      );
+      if (existing.rows.length > 1) {
+        throw Object.assign(new Error('此證號無法唯一確認學員'), { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+      }
       if (existing.rowCount) savedId = existing.rows[0].id;
     }
 
@@ -297,6 +309,7 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
     }
 
     if (savedId) {
+      const idNumber = normalizedId === normalizeStudentIdNumber(before.id_number) ? before.id_number : student.id_number;
       const updated = await client.query(
         `UPDATE students SET
             name = $3,
@@ -308,7 +321,7 @@ async function persistStudentMirrorAfterRagic({ parentId, studentId = null, stud
             last_synced_at = ${syncedSql},
             updated_at = NOW()
           WHERE id = $1 AND parent_id = $2`,
-        [savedId, parentId, student.name, student.id_number, student.birth_date, student.gender || null, student.blood_type || '', z02Id]
+        [savedId, parentId, student.name, idNumber, student.birth_date, student.gender || null, student.blood_type || '', z02Id]
       );
       if (!updated.rowCount) savedId = null;
     }
@@ -583,19 +596,28 @@ router.patch('/me', requireParent, async (req, res) => {
   }
 });
 
+function studentIdDuplicated(res, canApplyFamily) {
+  return res.status(409).json({
+    error: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+    code: 'STUDENT_ID_DUPLICATED',
+    can_apply_family: canApplyFamily,
+  });
+}
+
 // 新增學員時身分證＋姓名對得上家人帳號下的孩子 → 綁進那個家庭（見 familyAdmin.linkByStudent）。
 // 回傳跟新增成功一樣的完整 profile，多一個 family_linked 讓畫面說明「已綁定」。
-async function linkToExistingChild(req, res, student) {
+async function linkToExistingChild(req, res, student, submitted) {
   const c = await pool.connect();
   let out;
   try {
     await c.query('BEGIN');
-    out = await familyAdmin.linkByStudent(c, { parentId: req.parent.id, studentId: student.id, actor: `parent:${req.parent.id}:student` });
+    out = await familyAdmin.linkByStudent(c, { parentId: req.parent.id, studentId: student.id, submitted, actor: `parent:${req.parent.id}:student` });
     await c.query('COMMIT');
   } catch (err) {
     await c.query('ROLLBACK').catch(() => {});
     c.release();
     if (!(err instanceof familyAdmin.FamilyError)) throw err;
+    if (err.code === 'STUDENT_ID_DUPLICATED') return studentIdDuplicated(res, true);
     console.warn('[student-sync] 綁定家人的孩子失敗', { code: err.code });
     return res.status(409).json({
       error: err.code === 'ALREADY_IN_FAMILY'
@@ -616,8 +638,11 @@ async function linkToExistingChild(req, res, student) {
 
 router.post('/me/students', requireParent, async (req, res) => {
   const s = cleanStudentInput(req.body || {});
-  if (!s.name || !s.birth_date || !ISO_DATE.test(s.birth_date) || !TW_ID.test(s.id_number)) {
-    return res.status(400).json({ error: '學員資料不完整或身分證格式錯誤' });
+  if (!s.name || !s.birth_date || !ISO_DATE.test(s.birth_date)) {
+    return res.status(400).json({ error: '學員資料不完整' });
+  }
+  if (!isValidStudentIdNumber(s.id_number)) {
+    return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
   }
   try {
     const parent = await loadMe(req.parent.id);
@@ -626,9 +651,12 @@ router.post('/me/students', requireParent, async (req, res) => {
     // demo 帳號：學員直接寫本地（僅查重），不進 Ragic。
     if (isDemoParent(parent, req.parent.lineUid)) {
       const dupDemo = await pool.query(
-        `SELECT id, parent_id FROM students WHERE id_number = $1 LIMIT 1`, [s.id_number]);
+        `SELECT id, parent_id FROM students WHERE ${studentIdNumberSql('id_number')} = $1`, [s.id_number]);
+      if (dupDemo.rows.length > 1) {
+        return ragicError(res, { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+      }
       if (dupDemo.rowCount && String(dupDemo.rows[0].parent_id) !== String(req.parent.id)) {
-        return res.status(409).json({ error: '此身分證字號已有學員資料', code: 'STUDENT_ID_DUPLICATED' });
+        return res.status(409).json({ error: '此證號已有學員資料', code: 'STUDENT_ID_DUPLICATED' });
       }
       if (!dupDemo.rowCount) {
         await persistStudentMirrorAfterRagic({ parentId: req.parent.id, student: s });
@@ -641,12 +669,16 @@ router.post('/me/students', requireParent, async (req, res) => {
     const dupRows = (await pool.query(
       `SELECT id, parent_id, is_active, name, id_number, birth_date, gender, blood_type, student_code, ragic_record_id
          FROM students
-        WHERE id_number = $1
+        WHERE ${studentIdNumberSql('id_number')} = $1
         ORDER BY (parent_id::text = $2) DESC, COALESCE(is_active, TRUE) DESC,
                  (ragic_record_id IS NOT NULL) DESC, created_at ASC`,
       [s.id_number, String(req.parent.id)]
     )).rows;
-    const own = dupRows.find((r) => String(r.parent_id) === String(req.parent.id)) || null;
+    const ownRows = dupRows.filter((r) => String(r.parent_id) === String(req.parent.id));
+    if (ownRows.filter((r) => r.is_active !== false).length > 1) {
+      return ragicError(res, { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+    }
+    const own = ownRows[0] || null;
     const others = dupRows.filter((r) => String(r.parent_id) !== String(req.parent.id));
     if (others.length && !(own && own.is_active !== false)) {
       // 家庭帳號（規格 §8、§14）：已在同一家庭 → 直接說明
@@ -660,15 +692,9 @@ router.post('/me/students', requireParent, async (req, res) => {
       }
       // 擁有者 2026-09-23：身分證＋姓名都對得上 → 直接綁到那位孩子的家庭（不另建學員、不碰 Ragic）
       const match = scope.enabled ? activeOthers.find((r) => nameMatches(r.name, s.name)) : null;
-      if (match) return linkToExistingChild(req, res, match);
+      if (match) return linkToExistingChild(req, res, match, s);
       // 對不上 → 前端改顯示「申請加入家庭」
-      if (!own) {
-        return res.status(409).json({
-          error: '此身分證字號已有學員資料，請確認後再試；若需協助請聯絡客服。',
-          code: 'STUDENT_ID_DUPLICATED',
-          can_apply_family: scope.enabled,
-        });
-      }
+      if (!own) return studentIdDuplicated(res, scope.enabled);
     }
     if (own && own.is_active === false) {
       return res.status(409).json({
@@ -730,8 +756,11 @@ router.post('/me/students', requireParent, async (req, res) => {
 
 router.patch('/me/students/:id', requireParent, async (req, res) => {
   const s = cleanStudentInput(req.body || {});
-  if (!s.name || !s.birth_date || !ISO_DATE.test(s.birth_date) || !TW_ID.test(s.id_number)) {
-    return res.status(400).json({ error: '學員資料不完整或身分證格式錯誤' });
+  if (!s.name || !s.birth_date || !ISO_DATE.test(s.birth_date)) {
+    return res.status(400).json({ error: '學員資料不完整' });
+  }
+  if (!s.id_number) {
+    return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
   }
   try {
     const parent = await loadMe(req.parent.id);
@@ -743,15 +772,21 @@ router.patch('/me/students/:id', requireParent, async (req, res) => {
       [req.params.id, req.parent.id]
     );
     if (!cur.rowCount) return res.status(404).json({ error: '找不到學員' });
+    const before = cur.rows[0];
+    if (s.id_number === normalizeStudentIdNumber(before.id_number)) {
+      s.id_number = before.id_number;
+    } else if (!isValidStudentIdNumber(s.id_number)) {
+      return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
+    }
     const dup = await pool.query(
       `SELECT id FROM students
-        WHERE id_number = $1 AND id <> $2
+        WHERE ${studentIdNumberSql('id_number')} = $1 AND id <> $2
         LIMIT 1`,
-      [s.id_number, req.params.id]
+      [normalizeStudentIdNumber(s.id_number), req.params.id]
     );
     if (dup.rowCount) {
       return res.status(409).json({
-        error: '此身分證字號已有學員資料，請確認後再試；若需協助請聯絡客服。',
+        error: '此證號已有學員資料，請確認後再試；若需協助請聯絡客服。',
         code: 'STUDENT_ID_DUPLICATED',
       });
     }
@@ -767,7 +802,6 @@ router.patch('/me/students/:id', requireParent, async (req, res) => {
     await assertVenueExists(parent.primary_venue_id);
 
     const parentForSync = await parentForStrictStudentSync(parent, req.parent.lineUid);
-    const before = cur.rows[0];
     const syncStudent = { ...before, ...s, _match_id_number: before.id_number };
     console.log('[student-sync] event=student_edit_start');
     const sync = await ragic.updateStudentZ01Z02Strict({ parent: parentForSync, student: syncStudent });
@@ -828,11 +862,16 @@ router.post('/', async (req, res) => {
   if (!name || !TW_PHONE.test(phone)) {
     return res.status(400).json({ error: '姓名與手機格式必填（手機 09xxxxxxxx）' });
   }
-  const students = Array.isArray(b.students) ? b.students : [];
+  const students = Array.isArray(b.students)
+    ? b.students.map((s) => ({ ...s, id_number: normalizeStudentIdNumber(s?.id_number) }))
+    : [];
   if (!students.length) return res.status(400).json({ error: '至少需新增 1 位學員' });
   for (const s of students) {
-    if (!s.name || !s.birth_date || !TW_ID.test(String(s.id_number || '').toUpperCase())) {
-      return res.status(400).json({ error: '學員資料不完整或身分證格式錯誤' });
+    if (!s.name || !s.birth_date) {
+      return res.status(400).json({ error: '學員資料不完整' });
+    }
+    if (!isValidStudentIdNumber(s.id_number)) {
+      return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
     }
   }
 
@@ -858,7 +897,7 @@ router.post('/', async (req, res) => {
         `INSERT INTO students (parent_id, name, id_number, birth_date, gender)
          VALUES ($1, $2, $3, $4, $5)
          RETURNING id, name, id_number, birth_date, gender`,
-        [parent.id, s.name.trim(), String(s.id_number).toUpperCase(), s.birth_date, s.gender || null]
+        [parent.id, s.name.trim(), s.id_number, s.birth_date, s.gender || null]
       );
       await writeStudentAudit(client, sIns.rows[0].id, 'create', { byUser: 'legacy-development-registration', byRole: 'system', note: 'unauthenticated-development-only' });
       studentRows.push(sIns.rows[0]);

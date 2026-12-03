@@ -16,6 +16,7 @@ function render(student) {
     if (name.includes('AuthContext')) return {useAuth:()=>({parent})};
     if (name.includes('ToastContext')) return {useToast:()=>({})};
     if (name.includes('utils/format')) return {formatPlainDate:v=>v||'', normalizeGender:v=>v||''};
+    if (name === '@student-id-number') return require('../client/shared/studentIdNumber.cjs');
     if (name.includes('Collapsible')) return ({children})=>React.createElement('div',null,children);
     // FamilyCard（家庭帳號卡片）有自己的資料來源，這支只驗學員提示，一樣換成空元件
     if (name.includes('ConfirmModal') || name.includes('DateTimePicker') || name.includes('FamilyCard')) return ()=>null;
@@ -32,5 +33,6 @@ for (const patch of [{name:''},{name:'   '},{id_number:''},{id_number:'invalid'}
 }
 assert.match(render({...complete,name:''}),/待補姓名/);
 assert.doesNotMatch(render(complete),/不影響您既有的課程與權益/);
+assert.doesNotMatch(render({...complete,id_number:'　ｔｅｓｔ　－ ００１　'}),/不影響您既有的課程與權益/);
 assert.doesNotMatch(render({...complete,name:'',is_active:false}),/不影響您既有的課程與權益/);
 console.log('PASS incomplete/blank student reminder, complete and inactive students excluded');

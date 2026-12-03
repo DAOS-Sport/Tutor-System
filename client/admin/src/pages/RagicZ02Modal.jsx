@@ -5,7 +5,7 @@ import { formatTWDateTimeSeconds, formatTWDateTime } from '../utils/format';
 // 仿 Ragic Z02 表單格線的學員編輯器：左藍學員資料、右黃家長資訊(唯讀)、紫消費分析、灰購買紀錄、綠編輯紀錄。
 const BLOOD_OPTS = ['不清楚', 'O', 'A', 'B', 'AB'];
 const inputCls = 'w-full rounded border border-gray-300 px-2 py-1 text-xs focus:border-brand-teal focus:outline-none';
-const FIELD_LABELS = { name: '姓名', gender: '性別', birth_date: '出生年月日', id_number: '身分證字號', blood_type: '血型', student_code: '學員編號' };
+const FIELD_LABELS = { name: '姓名', gender: '性別', birth_date: '出生年月日', id_number: '身分證／居留證／護照號碼', blood_type: '血型', student_code: '學員編號' };
 const ROLE_LABELS = { parent: '家長', staff: '櫃檯', manager: '主管', admin: '管理員' };
 function fmtDateTimeSec(v) {
   return formatTWDateTimeSeconds(v);
@@ -85,8 +85,8 @@ export default function RagicZ02Modal({ student: initStudent, busy, onClose, onS
                   </select>
                 </Row>
                 <Row label="出生年月日" required><input className={`${inputCls} font-mono`} value={student.birth_date || ''} onChange={(e) => setS({ birth_date: e.target.value })} placeholder="2019-04-04" /></Row>
-                <Row label="身分證字號" required>
-                  <input className={`${inputCls} font-mono`} value={student.id_number || ''} onChange={(e) => setS({ id_number: e.target.value.toUpperCase() })} />
+                <Row label="身分證／居留證／護照號碼" required>
+                  <input className={`${inputCls} font-mono`} value={student.id_number || ''} onChange={(e) => setS({ id_number: e.target.value })} />
                 </Row>
                 <Row label="血型" required>
                   <select className={inputCls} value={student.blood_type || '不清楚'} onChange={(e) => setS({ blood_type: e.target.value })}>{BLOOD_OPTS.map((b) => <option key={b} value={b}>{b}</option>)}</select>

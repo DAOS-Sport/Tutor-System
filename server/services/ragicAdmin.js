@@ -24,6 +24,7 @@ const ragic = require('./ragic');
 const parentSync = require('./parentSync');
 const line = require('./line');
 const { maskPhone } = require('../utils/piiMask');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { cleanVenueList } = require('./coachVenueScope');
 const { normalizePhone, normalizeStudentName, isCanonicalMobilePhone } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
@@ -3503,7 +3504,7 @@ function getZ03UpgradeMissingFields(row) {
     if (!student.id_number && !student.student_code) {
       missing.push({
         key: `students.${position - 1}.student_code`,
-        label: `編輯時第 ${position} 位學員「${student.name}」的學員編號或身分證字號`,
+        label: `編輯時第 ${position} 位學員「${student.name}」的學員編號或證號`,
       });
     }
   });
@@ -3611,16 +3612,26 @@ async function hydrateZ03RecordFromRagicRow(z01Row) {
   }
 }
 
-function _studentMatchesRegistration(z03Student, formStudent) {
-  const zId = String(z03Student?.id_number || '').trim().toUpperCase();
-  const fId = String(formStudent?.id_number || '').trim().toUpperCase();
-  if (zId && fId && zId === fId) return true;
-  return String(z03Student?.name || '').trim() === String(formStudent?.name || '').trim();
+function _studentIndexForRegistration(z03Students, formStudent) {
+  const id = normalizeStudentIdNumber(formStudent?.id_number);
+  const name = normalizeStudentName(formStudent?.name);
+  const byId = [];
+  const byName = [];
+  for (const [index, student] of z03Students.entries()) {
+    const existingId = normalizeStudentIdNumber(student.id_number);
+    if (isValidStudentIdNumber(id) && existingId === id) byId.push(index);
+    if (name && normalizeStudentName(student.name) === name
+      && (!isValidStudentIdNumber(existingId) || !isValidStudentIdNumber(id) || existingId === id)) byName.push(index);
+  }
+  const candidates = byId.length ? byId : byName;
+  if (candidates.length > 1) {
+    throw Object.assign(new Error('學員資料無法唯一確認，請聯絡櫃台'), { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+  }
+  return candidates[0] ?? -1;
 }
 
 function _newStudentsForZ03Registration(z03Students, formStudents) {
-  return (formStudents || []).filter((s) =>
-    !(z03Students || []).some((existing) => _studentMatchesRegistration(existing, s)));
+  return (formStudents || []).filter((s) => _studentIndexForRegistration(z03Students || [], s) < 0);
 }
 
 async function _markZ03RegistrationResolved(z03Id, { parent, students, lineUid, actor }) {
@@ -3662,18 +3673,20 @@ async function _markZ03RegistrationResolved(z03Id, { parent, students, lineUid, 
     );
 
     const existingRows = (await client.query(
-      `SELECT * FROM ragic_z03_students WHERE z03_record_id = $1 ORDER BY seq_raw, id`,
+      `SELECT * FROM ragic_z03_students WHERE z03_record_id = $1 ORDER BY seq_raw, id FOR UPDATE`,
       [z03Id]
     )).rows;
     const usedRowIds = new Set();
+    const existingStudents = existingRows.map(_z03StudentFromRow);
     let nextSeq = existingRows.length + 1;
 
     for (const s of students || []) {
-      const match = existingRows.find((row) => {
-        if (usedRowIds.has(row.id)) return false;
-        return _studentMatchesRegistration(_z03StudentFromRow(row), s);
-      });
+      const match = existingRows[_studentIndexForRegistration(existingStudents, s)];
+      const id = normalizeStudentIdNumber(s.id_number);
       if (match) {
+        if (usedRowIds.has(match.id)) {
+          throw Object.assign(new Error('學員資料無法唯一確認，請聯絡櫃台'), { code: 'STUDENT_IDENTITY_AMBIGUOUS' });
+        }
         usedRowIds.add(match.id);
         await client.query(
           `UPDATE ragic_z03_students
@@ -3690,7 +3703,7 @@ async function _markZ03RegistrationResolved(z03Id, { parent, students, lineUid, 
             _cleanText(s.name, 100),
             _cleanText(s.birth_date, 30),
             _cleanText(s.gender, 30),
-            _cleanText(s.id_number, 30).toUpperCase(),
+            isValidStudentIdNumber(id) && id !== normalizeStudentIdNumber(match.id_number_raw) ? id : match.id_number_raw,
             _cleanText(s.blood_type, 20),
             _cleanText(parent?.phone, 30),
           ]
@@ -3708,7 +3721,7 @@ async function _markZ03RegistrationResolved(z03Id, { parent, students, lineUid, 
             _cleanText(s.name, 100),
             _cleanText(s.birth_date, 30),
             _cleanText(s.gender, 30),
-            _cleanText(s.id_number, 30).toUpperCase(),
+            isValidStudentIdNumber(id) ? id : '',
             _cleanText(s.blood_type, 20),
             '',
             '',
@@ -3942,15 +3955,16 @@ async function saveZ03RecordDraft(id, payload = {}, adminUsername = null) {
 
     if (studentsProvided) {
       const existingRows = (await client.query(
-        `SELECT id, source_row_key FROM ragic_z03_students
+        `SELECT id, source_row_key, id_number_raw FROM ragic_z03_students
           WHERE z03_record_id = $1 FOR UPDATE`,
         [id]
       )).rows;
-      const existingIds = new Set(existingRows.map((row) => String(row.id)));
+      const existingById = new Map(existingRows.map((row) => [String(row.id), row]));
       const submittedIds = new Set();
       for (const student of studentsIn) {
         const sid = String(student?.id || '').trim();
-        if (!sid || !existingIds.has(sid)) {
+        const before = existingById.get(sid);
+        if (!before) {
           throw new Error('學員資料不屬於這筆 Z03 記錄，請重新整理後再試');
         }
         if (submittedIds.has(sid)) throw new Error('學員資料重複，請重新整理後再試');
@@ -3958,10 +3972,22 @@ async function saveZ03RecordDraft(id, payload = {}, adminUsername = null) {
         const sSet = [];
         const sVals = [sid, id];
         for (const field of Z03_STUDENT_UPDATE_FIELDS) {
-          if (Object.prototype.hasOwnProperty.call(student, field)) {
+          if (!Object.prototype.hasOwnProperty.call(student, field)) continue;
+          if (field === 'id_number_raw') {
+            const idNumber = normalizeStudentIdNumber(student[field]);
+            const oldId = normalizeStudentIdNumber(before.id_number_raw);
+            if (idNumber === oldId) continue;
+            if (!idNumber) {
+              throw Object.assign(new Error(`已填的${STUDENT_ID_LABEL}不可清空`), { code: 'STUDENT_FIELDS_REQUIRED' });
+            }
+            if (idNumber && !isValidStudentIdNumber(idNumber)) {
+              throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
+            }
+            sVals.push(idNumber);
+          } else {
             sVals.push(_cleanText(student[field], 255));
-            sSet.push(`${field} = $${sVals.length}`);
           }
+          sSet.push(`${field} = $${sVals.length}`);
         }
         if (sSet.length) {
           await client.query(

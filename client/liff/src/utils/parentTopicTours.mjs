@@ -87,7 +87,7 @@ export const parentTopicPlans = {
       live('家長選填欄位', '住家電話、LINE ID、地址選填；登入 UID 與 LINE ID 是不同欄位。', 'label', 'profile', 'parent', '住家地址'),
       live('儲存家長資料', 'DEMO 欄位只在教學記憶體中；按下一步即可繼續，不必真的儲存。', 'button', 'profile', 'parent', '儲存家長資料'),
       live('學員清單與編輯', '從既有學員旁編輯，避免重複新增同一位孩子。', '[data-guide-student-list]', 'profile', 'student'),
-      live('新增或編輯學員', '姓名、身分證字號、出生年月日必填；生日不可在未來。DEMO 身分證明示為非真實值。', '[data-guide-student-form]', 'profile', 'student'),
+      live('新增或編輯學員', '姓名、身分證／居留證／護照號碼、出生年月日必填；生日不可在未來。DEMO 證號是示範值。', '[data-guide-student-form]', 'profile', 'student'),
       live('儲存或取消編輯', '停用、移除或轉出請洽櫃檯；教學不呼叫新增或儲存 API。', '[data-guide-student-actions]', 'profile', 'student'),
     ],
   },

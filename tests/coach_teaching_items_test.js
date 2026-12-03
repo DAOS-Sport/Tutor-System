@@ -74,15 +74,15 @@ const html = (coach) => renderToStaticMarkup(React.createElement(CoachCard, {
   coach: { id: 'c1', name: '合成教練', multiplier: 1, pricing_multiplier: 1, ...coach },
   basePrice: 3750, sessionsPerPeriod: 6, onSelect() {},
 }));
-// 教學項目列＝內含不換行標籤、沒有巢狀 div 的那個 div；每個標籤取它的文字（含圖示）。
+// 教學項目列使用 mt-1，個人標籤列使用 mt-1.5；每個項目取文字與圖示。
 const itemRow = (markup) => [...markup.matchAll(/<div class="([^"]*)">((?:(?!<div).)*?)<\/div>/g)]
-  .find((m) => /whitespace-nowrap/.test(m[2]));
+  .find((m) => m[1].split(' ').includes('mt-1'));
 const chips = (markup) => {
   const row = itemRow(markup);
-  return row ? row[2].split(/<span class="[^"]*whitespace-nowrap[^"]*">/).slice(1).map((s) => s.replace(/<[^>]+>/g, '')) : [];
+  return row ? row[2].split(/<span class="rounded-md [^"]*">/).slice(1).map((s) => s.replace(/<[^>]+>/g, '')) : [];
 };
 
-check('卡片：多值依序並排，已知項目帶圖示', () => {
+check('卡片：多值保留順序，已知項目帶圖示', () => {
   const markup = html({ teaching_items: ['游泳', '籃球', '羽球', '網球', '伸展瑜伽'] });
   assert.deepEqual(chips(markup), ['游泳🏊', '籃球🏀', '羽球🏸', '網球🎾', '伸展瑜伽🧘']);
 });
@@ -91,13 +91,14 @@ check('卡片：不認得的項目只顯示文字', () => {
   assert.deepEqual(chips(html({ teaching_items: ['桌球', '游泳'] })), ['桌球', '游泳🏊']);
 });
 
-check('卡片：一行不換行，窄螢幕裁掉尾端而不是撐高卡片', () => {
+check('卡片：窄螢幕的項目列與超長項目可換行', () => {
   const row = itemRow(html({ teaching_items: ['游泳', '籃球'] }));
   assert.ok(row, '找不到教學項目列');
-  assert.match(row[1], /\bflex\b/);
-  assert.match(row[1], /\boverflow-hidden\b/);
-  assert.doesNotMatch(row[1], /flex-wrap/);
-  assert.match(row[2], /shrink-0[^"]*whitespace-nowrap/);
+  assert.match(row[1], /\bflex-wrap\b/);
+  assert.doesNotMatch(row[1], /\boverflow-hidden\b/);
+  assert.match(row[2], /\bmax-w-full\b/);
+  assert.match(row[2], /\bbreak-words\b/);
+  assert.doesNotMatch(row[2], /\bwhitespace-nowrap\b/);
 });
 
 check('卡片：沒有值就不畫這一列', () => {

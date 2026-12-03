@@ -99,10 +99,6 @@ export function isValidLast5(s) {
   return /^\d{5}$/.test(String(s || '').trim());
 }
 
-export function isValidTWId(id) {
-  return /^[A-Z][12]\d{8}$/.test(String(id || '').trim().toUpperCase());
-}
-
 // 性別正規化：統一為 Ragic/DB 選項值「生理男 / 生理女 / 不方便透漏」。
 // 用於：表單送出前、以及讀取既有資料（舊值可能是 男/女）填回下拉時。
 export function normalizeGender(g) {

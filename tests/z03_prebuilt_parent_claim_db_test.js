@@ -277,12 +277,21 @@ const studentRows = async (parentId) => (await pool.query(
       assert.equal((await rejection(() => registerNewParentLocalFirst({ ...args, idempotencyKey: `t-${randomUUID()}` })))?.code, 'CLAIM_COOLDOWN');
     });
 
-    await t('姓名不對但身分證相同：綁定、沿用既有學員', async () => {
+    await t('姓名不對但有效證號唯一相符：綁定、沿用既有學員', async () => {
       const p = phone(); const uid = lineUid();
-      const f = await prebuilt(p, venue, [{ name: '許小涵', id_number: 'E223456789' }]);
-      await register(p, venue, { name: '許家長' }, [{ name: '許曉晗晗', id_number: 'e223456789' }], uid);
+      const f = await prebuilt(p, venue, [{ name: '許小涵', id_number: 'ＦＩＸ－Ｅ２ ２８９' }]);
+      await register(p, venue, { name: '許家長' }, [{ name: '許曉晗晗', id_number: 'fix-e2289' }], uid);
       assert.equal((await parentRow(f.parentId)).line_uid, uid);
       assert.deepEqual((await studentRows(f.parentId)).map((k) => k.name), ['許小涵']);
+    });
+
+    await t('姓名不對且只有相同的無效舊證號：擋下、保留既有學員', async () => {
+      const p = phone();
+      const f = await prebuilt(p, venue, [{ name: '許小涵', id_number: 'ＮＯ ＳＥＴ' }]);
+      const err = await rejection(() => register(p, venue, { name: '許家長' }, [{ name: '許曉晗晗', id_number: 'NOSET' }], lineUid()));
+      assert.equal(err?.code, 'CLAIM_VERIFICATION_FAILED');
+      assert.equal((await parentRow(f.parentId)).line_uid, null);
+      assert.deepEqual((await studentRows(f.parentId)).map((k) => [k.name, k.id_number]), [['許小涵', 'ＮＯ ＳＥＴ']]);
     });
 
     await t('核對失敗會留下 FAILED 紀錄（同一個 LINE 帳號錯 5 次會冷靜）', async () => {

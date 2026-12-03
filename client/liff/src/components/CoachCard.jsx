@@ -49,7 +49,7 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
     <button data-guide-placeholder={isPlaceholder || coach.name === '待分配' || undefined}
       type="button"
       onClick={() => displayPrice != null && onSelect?.(coach)}
-      className={`group block w-full rounded-2xl border-2 p-4 text-left transition active:scale-[0.99] ${
+      className={`group block w-full rounded-2xl border-2 px-4 py-[18px] text-left transition active:scale-[0.99] ${
         isPlaceholder
           ? 'border-dashed border-brand-teal/60 bg-brand-teal/5'
           : isAdjustedCoefficient
@@ -80,8 +80,8 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h3 className="min-w-0 truncate text-base font-bold text-gray-900">{coach.name}</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="min-w-0 break-words text-base font-bold text-gray-900">{coach.name}</h3>
             {isPlaceholder && (
               <span className="rounded-full bg-brand-teal/10 px-2 py-0.5 text-xs font-bold text-brand-teal">稍後分派</span>
             )}
@@ -111,13 +111,12 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
             )}
           </div>
 
-          {/* 一行並排不換行：窄螢幕放不下時裁掉尾端，不把卡片撐高或擠壞 */}
           {!isPlaceholder && coach.teaching_items?.length > 0 && (
-            <div className="mt-1 flex gap-1 overflow-hidden">
+            <div className="mt-1 flex flex-wrap gap-1">
               {coach.teaching_items.map((item) => (
-                <span key={item} className={`${CHIP} inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap`}>
-                  {item}
-                  {TEACHING_ITEM_ICONS.has(item) && <span aria-hidden="true">{TEACHING_ITEM_ICONS.get(item)}</span>}
+                <span key={item} className={`${CHIP} inline-flex max-w-full items-center gap-0.5`}>
+                  <span className="min-w-0 break-words">{item}</span>
+                  {TEACHING_ITEM_ICONS.has(item) && <span aria-hidden="true" className="shrink-0">{TEACHING_ITEM_ICONS.get(item)}</span>}
                 </span>
               ))}
             </div>
@@ -126,7 +125,7 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
           {!isPlaceholder && coach.tags?.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1">
               {coach.tags.map((t) => (
-                <span key={t} className={CHIP}>
+                <span key={t} className={`${CHIP} max-w-full break-words`}>
                   {t}
                 </span>
               ))}
@@ -136,7 +135,7 @@ export default function CoachCard({ coach, basePrice, tierPrices = null, onSelec
           {isPlaceholder ? (
             <p className="mt-2 text-xs leading-relaxed text-gray-600">先完成報名，櫃檯可於後續分派正式教練；不會納入教練介紹或業績。</p>
           ) : coach.bio && (
-            <p className="mt-2 line-clamp-2 text-xs text-gray-600">{coach.bio}</p>
+            <p className="mt-2 break-words text-xs text-gray-600">{coach.bio}</p>
           )}
 
         </div>
