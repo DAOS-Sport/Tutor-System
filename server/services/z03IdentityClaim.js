@@ -16,9 +16,10 @@ const {
   insertProfilePatchAudit,
 } = require('./parentRegistrationProfile');
 const { matchStudent } = require('./claimStudentMatcher');
+const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 const claimAttempts = require('./claimAttempts');
 
-const CLAIM_MISMATCH_MESSAGE = '學員資料與登記資料不符：請確認學員姓名，或填寫學員身分證字號後再試；仍無法通過請洽櫃台協助。';
+const CLAIM_MISMATCH_MESSAGE = '學員資料與登記資料不符：請確認學員姓名，或填寫學員證號後再試；仍無法通過請洽櫃台協助。';
 const CLAIM_COOLDOWN_MESSAGE = `學員資料核對錯誤次數過多，請 ${claimAttempts.COOLDOWN_MINUTES} 分鐘後再試，或洽櫃台協助。`;
 
 // 預建家長一次最多核對幾位學員：名字越多等於一次猜越多次（其餘學員登入後再新增）。
@@ -38,8 +39,8 @@ const _fuzzyEligible = (row) => row.present_in_latest_payload !== false && row.c
 // 同名的登記列和送來的身分證衝不衝突（學員以身分證為唯一鍵）：有一筆身分證相同就算對上；
 // 否則只拿還在的列比，Ragic 刪掉重打留下的已移除舊列不拿來擋人。rows：{ id_number, row（_fuzzyEligible 用）}
 function _sameNameIdConflict(rows, idNumber) {
-  const id = String(idNumber || '').trim().toUpperCase();
-  const ids = (list) => list.map((r) => String(r.id_number || '').trim().toUpperCase()).filter(Boolean);
+  const id = normalizeStudentIdNumber(idNumber);
+  const ids = (list) => list.map((r) => normalizeStudentIdNumber(r.id_number)).filter(Boolean);
   if (!id || ids(rows).includes(id)) return false;
   return ids(rows.filter((r) => _fuzzyEligible(r.row))).length > 0;
 }

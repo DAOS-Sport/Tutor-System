@@ -19,6 +19,7 @@
  */
 const express = require('express');
 const { formatPlainDate } = require('../../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
@@ -298,32 +299,29 @@ router.post('/:id/unbind-line', requireAdminAuth, requireResource('customer-pare
 
 // 學員必填：新增時生日、性別、身分證字號都要有（Ragic 新增學員也要求這三欄，
 // 缺了每晚備份會被拒收）；編輯時不准把已填的值清空。既有缺欄的舊學員照原樣存，不強迫補。
-// 身分證格式同 services/ragic.js validateNewSourceStudent（含新式居留證，第二碼不限 1/2）。
-const STUDENT_ID_NUMBER_RE = /^[A-Z]\d{9}$/;
 const hasText = (v) => String(v ?? '').trim() !== '';
 // undefined＝沒送或送遮罩值（保留原值）；其餘去空白轉大寫，'' 代表清空。
 const readIdNumber = (s) => ((s.id_number === undefined || looksMasked(s.id_number))
-  ? undefined : String(s.id_number ?? '').trim().toUpperCase());
+  ? undefined : normalizeStudentIdNumber(s.id_number));
 
 function studentInputError(s, before, bd, idNum) {
   const who = `學員「${String(s.name || '').trim() || '未命名'}」`;
   if (hasText(s.birth_date) && !bd) {
     return { code: 'STUDENT_BIRTH_DATE_INVALID', error: `${who}的生日格式不正確（例：2019-04-04 或 108/04/04）` };
   }
-  const previousId = String(before?.id_number ?? '').trim().toUpperCase();
-  if (idNum && idNum !== previousId && !STUDENT_ID_NUMBER_RE.test(idNum)) {
-    return { code: 'STUDENT_ID_NUMBER_INVALID', error: `${who}的身分證字號格式不正確（1 個英文字母＋9 位數字）` };
+  if (idNum && !isValidStudentIdNumber(idNum)) {
+    return { code: 'STUDENT_ID_NUMBER_INVALID', error: `${who}的${STUDENT_ID_FORMAT_ERROR}` };
   }
   const lacks = [];
   if (before) {
     if (before.birth_date && !bd) lacks.push('生日');
     if (hasText(before.gender) && !hasText(s.gender)) lacks.push('性別');
-    if (hasText(before.id_number) && idNum === '') lacks.push('身分證字號');
+    if (hasText(before.id_number) && idNum === '') lacks.push(STUDENT_ID_LABEL);
     return lacks.length ? { code: 'STUDENT_FIELDS_REQUIRED', error: `${who}已填的${lacks.join('、')}不可清空` } : null;
   }
   if (!bd) lacks.push('生日');
   if (!hasText(s.gender)) lacks.push('性別');
-  if (!idNum) lacks.push('身分證字號');
+  if (!idNum) lacks.push(STUDENT_ID_LABEL);
   return lacks.length ? { code: 'STUDENT_FIELDS_REQUIRED', error: `新增${who}：請補齊${lacks.join('、')}` } : null;
 }
 
@@ -392,7 +390,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
         if (!s) continue;
         const bd = parseRocOrIso(s.birth_date);
         // 遮罩字串不得寫回真值（reveal 關閉時前端送回的是遮罩值）
-        const idNum = readIdNumber(s);
+        let idNum = readIdNumber(s);
         const blood = looksMasked(s.blood_type) ? undefined : s.blood_type;
         if (s.id) {
           const hit = await client.query(
@@ -402,6 +400,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-parents'), asyn
           );
           if (hit.rowCount) {
             const before = hit.rows[0];
+            if (idNum && idNum === normalizeStudentIdNumber(before.id_number)) idNum = undefined;
             const bad = studentInputError(s, before, bd, idNum);
             if (bad) {
               await client.query('ROLLBACK');

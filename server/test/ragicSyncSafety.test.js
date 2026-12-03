@@ -4,10 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
+const studentIdNumber = require('../../client/shared/studentIdNumber.cjs');
 const source = fs.readFileSync(path.join(__dirname,'../services/ragic.js'),'utf8');
 function extract(name) { return source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`))[0]; }
 function load(names, extra = {}) {
-  const context = { process:{env:{RAGIC_FORM_Z02:'/fixture/z02'}}, console:{log(){},warn(){}}, ...extra };
+  const context = { ...studentIdNumber, process:{env:{RAGIC_FORM_Z02:'/fixture/z02'}}, console:{log(){},warn(){}}, ...extra };
   vm.createContext(context);vm.runInContext(names.map(extract).join('\n'),context);return context;
 }
 test('whole family is validated before parent creation, including malformed ID and duplicate identity', async () => {

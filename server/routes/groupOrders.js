@@ -26,6 +26,7 @@ const {
 const familyScope = require('../services/familyScope');
 const { requireParent, optionalParent } = require('../middlewares/parentAuth');
 const { maskName, maskNames } = require('../utils/piiMask');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const ragicWriteback = require('../services/ragicWriteback');
 const line = require('../services/line');
 const promotions = require('../services/promotions');
@@ -130,7 +131,7 @@ function cleanNewStudents(arr) {
   return arr
     .map((s) => ({
       name: String(s?.name || '').trim(),
-      id_number: s?.id_number ? String(s.id_number).trim().toUpperCase() : null,
+      id_number: normalizeStudentIdNumber(s?.id_number) || null,
       birth_date: s?.birth_date ? String(s.birth_date).trim() : null,
       gender: s?.gender ? String(s.gender).trim() : null,
       blood_type: s?.blood_type ? String(s.blood_type).trim() : null,
@@ -180,6 +181,10 @@ async function resolveBoundStudents(client, parentId, studentIds, newStudents, f
         [scopeIds, s.id_number]
       );
       matched = m.rows[0] || null;
+      // 同一證號已在家庭內時沿用既有學員；其餘證號須通過格式檢查。
+      if (!matched && !isValidStudentIdNumber(s.id_number)) {
+        throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'STUDENT_ID_NUMBER_INVALID' });
+      }
     }
     if (!matched) {
       const m = await client.query(

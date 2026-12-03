@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const schema = require('../config/ragicSchema');
+const studentIdNumber = require('../../client/shared/studentIdNumber.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../services/ragic.js'), 'utf8');
 function extract(start, end) { return source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))); }
 function fixture({ timeout=false, missingCode=false, conflict=false, readError=false }={}) {
   const F=schema.FIELD; const rows=[];let writes=0; let remote=null;
   const parent={phone:'test-phone',line_uid:'Utest'};
   const student={name:'test-child',id_number:'A123456789',birth_date:'2020-01-01',gender:'female'};
-  const ctx={ FIELD:F, process:{env:{RAGIC_FORM_Z01:'/source'}},
+  const ctx={ ...studentIdNumber, FIELD:F, process:{env:{RAGIC_FORM_Z01:'/source'}},
     _recordPath:(p,id)=>`${p}/${id}`, _cacheInvalidate:()=>{},
     _toPhysGender:()=> '生理女',formatRagicDate:s=>s.replaceAll('-','/'),
     getParentRecordByRagicId:async()=>({[F.Z01.PHONE]:parent.phone,[F.Z01.LINE_UID]:parent.line_uid}),
@@ -21,7 +22,9 @@ function fixture({ timeout=false, missingCode=false, conflict=false, readError=f
       assert.equal(meta.params.checkLock,true); assert.equal(meta.params.doValidation,true);
       assert.equal(payload[`${F.Z01_STUDENT.NAME}_-1`],student.name);
       assert.equal(Object.keys(payload).some(k=>k.startsWith(F.Z01_STUDENT.STUDENT_CODE+'_')),false);
-      rows.push({name:student.name,id_number:student.id_number,student_code:missingCode?'':'server-generated',row_key:'99'});
+      const idNumber = payload[`${F.Z01_STUDENT.ID_NUMBER}_-1`];
+      assert.equal(idNumber, studentIdNumber.normalizeStudentIdNumber(student.id_number));
+      rows.push({name:student.name,id_number:idNumber,student_code:missingCode?'':'server-generated',row_key:'99'});
       remote={_ragicId:'99',[F.Z02.NAME]:student.name,[F.Z02.PARENT_PHONE]:parent.phone,[F.Z02.STUDENT_CODE]:missingCode?'':'server-generated'};
       if(timeout){timeout=false;throw Object.assign(Error('timeout'),{code:'RAGIC_TIMEOUT'});}
     }},
@@ -32,6 +35,12 @@ function fixture({ timeout=false, missingCode=false, conflict=false, readError=f
 }
 test('source append calculates upstream code and retry does not append twice',async()=>{
  const f=fixture();assert.equal((await f.run()).studentRecordIds[0],'99');await f.run();assert.equal(f.writes(),1);
+});
+test('source append sends the normalized passport number', async () => {
+  const f = fixture();
+  f.student.id_number = '　ｔｅｓｔ － ００１　';
+  assert.equal((await f.run()).studentRecordIds[0], '99');
+  assert.equal(f.writes(), 1);
 });
 test('timeout after commit reconciles without duplicating source rows',async()=>{
  const f=fixture({timeout:true});await assert.rejects(f.run(),{code:'RAGIC_TIMEOUT'});assert.equal((await f.run()).studentCodes[0],'server-generated');assert.equal(f.writes(),1);

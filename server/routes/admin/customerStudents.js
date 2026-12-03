@@ -14,6 +14,7 @@
  */
 const express = require('express');
 const { formatPlainDate } = require('../../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
@@ -181,8 +182,15 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-students'), asy
 
     const sets = [];
     const args = [];
-    // 遮罩字串不得寫回真值
-    const idNum = looksMasked(b.id_number) ? undefined : b.id_number;
+    // 遮罩或原證號沿用資料庫的原值。
+    const submittedId = b.id_number === undefined || looksMasked(b.id_number)
+      ? undefined : normalizeStudentIdNumber(b.id_number);
+    const idNum = submittedId && submittedId === normalizeStudentIdNumber(before.id_number)
+      ? undefined : submittedId;
+    if (idNum && !isValidStudentIdNumber(idNum)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: STUDENT_ID_FORMAT_ERROR, code: 'STUDENT_ID_NUMBER_INVALID' });
+    }
     const blood = looksMasked(b.blood_type) ? undefined : b.blood_type;
     const allow = { name: b.name, gender: b.gender, id_number: idNum, blood_type: blood, student_code: b.student_code };
     for (const [col, val] of Object.entries(allow)) {
@@ -221,7 +229,7 @@ router.patch('/:id', requireAdminAuth, requireResource('customer-students'), asy
     res.json(rowToStudent(r.rows[0], wantReveal(req)));
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    if (err.code === '23505') return res.status(409).json({ error: '身分證字號或 Ragic 連結重複', code: 'UNIQUE_CONFLICT' });
+    if (err.code === '23505') return res.status(409).json({ error: '學員證號或 Ragic 連結重複', code: 'UNIQUE_CONFLICT' });
     if (err.code === '23502') return res.status(400).json({ error: '學員姓名不可為空', code: 'INPUT_INVALID' });
     console.error('[admin/customer-students] patch', err);
     res.status(500).json({ error: '更新學員失敗' });

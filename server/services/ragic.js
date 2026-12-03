@@ -18,6 +18,7 @@ const {
 const ragicWriter = require('./ragicWriter');
 const { maskName, maskPhone } = require('../utils/piiMask');
 const { formatRagicDate } = require('../utils/dateTime');
+const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 
 // ── 館別代碼 → 名稱（寫回 Ragic 用）────────────────────────────────────────
 // Ragic 的「館別」欄位（Z01 1002174 / Z02 1002175）存的是場館「名稱」（如「新北高中」），
@@ -1046,11 +1047,11 @@ async function createParentWithStudentsInRagic({ parent, students = [], lineUid 
 // Z01 owns the student subtable; Z02 is generated from it. Never synthesize its code.
 // Leave confirmed/uncertain upstream writes in place: retry reconciles by identity.
 function validateNewSourceStudent(student = {}) {
-  const id = String(student?.id_number || '').trim().toUpperCase();
-  const missing = [['姓名', student?.name], ['生日', student?.birth_date], ['性別', student?.gender], ['身分證字號', id]]
+  const id = normalizeStudentIdNumber(student?.id_number);
+  const missing = [['姓名', student?.name], ['生日', student?.birth_date], ['性別', student?.gender], [STUDENT_ID_LABEL, id]]
     .filter(([, value]) => !String(value || '').trim()).map(([label]) => label);
   if (missing.length) throw Object.assign(new Error('請補齊學員：' + missing.join('、')), { code: 'RAGIC_VALIDATION_ERROR' });
-  if (!/^[A-Z]\d{9}$/.test(id)) throw Object.assign(new Error('學員身分證字號格式錯誤，請核對英文字母與 9 碼數字'), { code: 'RAGIC_VALIDATION_ERROR' });
+  if (!isValidStudentIdNumber(id)) throw Object.assign(new Error(STUDENT_ID_FORMAT_ERROR), { code: 'RAGIC_VALIDATION_ERROR' });
   return id;
 }
 
@@ -1084,7 +1085,7 @@ async function syncParentStudentsStrict({ parent, students = [], ragicRecordId }
     } else {
       // Existing Z02 without this source row needs review, never create a duplicate.
       if (remote) throw Object.assign(new Error('學員來源連結需核對'), { code: 'STUDENT_ID_NUMBER_EXISTS' });
-      Object.assign(payload, buildZ01StudentPayload(student, -(ids.length + 1), true));
+      Object.assign(payload, buildZ01StudentPayload({ ...student, id_number: id }, -(ids.length + 1), true));
     }
     ids.push(id);
   }

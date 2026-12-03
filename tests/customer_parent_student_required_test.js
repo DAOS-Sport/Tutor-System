@@ -4,6 +4,7 @@
 // 既有缺欄的舊學員照原樣存檔，不被擋（避免家長整筆存不了）。
 // 起因：2026-11-17 櫃台只填姓名就新增學員，Ragic 備份拒收（RAGIC_VALIDATION_ERROR）。
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const path = require('node:path');
 const http = require('node:http');
 const express = require(require.resolve('express', { paths: [path.join(__dirname, '../server')] }));
@@ -70,14 +71,14 @@ pool.connect = async () => client;
 const { signToken } = require('../server/middlewares/adminAuth');
 const app = express();
 app.use(express.json());
-app.use('/cp', require('../server/routes/admin/customerParents'));
+app.use('/api/admin/customer-parents', require('../server/routes/admin/customerParents'));
 
 function patch(server, body) {
   const token = signToken({ sub: 1, role: 'admin', venue_ids: ['v1'] });
   const data = JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const req = http.request({
-      port: server.address().port, path: '/cp/p1', method: 'PATCH',
+      host: '127.0.0.1', port: server.address().port, path: '/api/admin/customer-parents/p1', method: 'PATCH',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) },
     }, (res) => {
       let buf = '';
@@ -98,38 +99,38 @@ const cases = [
     const r = await patch(srv, { students: [{ name: '合成丙' }] });
     assert.equal(r.status, 400);
     assert.equal(r.json.code, 'STUDENT_FIELDS_REQUIRED');
-    for (const w of ['生日', '性別', '身分證字號']) assert.ok(r.json.error.includes(w), r.json.error);
+    for (const w of ['生日', '性別', '護照號碼']) assert.ok(r.json.error.includes(w), r.json.error);
     assert.ok(r.json.error.includes('合成丙'));
     assert.equal(wrote('INSERT INTO students'), false);
     assert.ok(wrote('ROLLBACK'));
   }],
   ['新增缺生日 → 400，只列生日', async (srv) => {
-    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', id_number: 'B223456789' }] });
+    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', id_number: legacyId }] });
     assert.equal(r.status, 400);
     assert.ok(r.json.error.includes('生日'));
     assert.equal(r.json.error.includes('性別'), false);
   }],
-  ['新增三欄齊全 → 200，身分證轉大寫寫入', async (srv) => {
-    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '108/04/04', id_number: ' b223456789 ' }] });
+  ['新增三欄齊全 → 200，證號正規化後寫入', async (srv) => {
+    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '108/04/04', id_number: '　ｔｅｓｔ　－ ００１　' }] });
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(students.n1.id_number, 'B223456789');
+    assert.equal(students.n1.id_number, 'TEST-001');
     assert.equal(students.n1.birth_date, '2019-04-04');
   }],
   ['新增身分證格式錯 → 400', async (srv) => {
-    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '2019-04-04', id_number: 'B2234' }] });
+    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '2019-04-04', id_number: 'B234' }] });
     assert.equal(r.status, 400);
     assert.equal(r.json.code, 'STUDENT_ID_NUMBER_INVALID');
     assert.equal(wrote('INSERT INTO students'), false);
   }],
   ['新增生日不是真日期 → 400', async (srv) => {
-    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '2019-02-30', id_number: 'B223456789' }] });
+    const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '2019-02-30', id_number: legacyId }] });
     assert.equal(r.status, 400);
     assert.equal(r.json.code, 'STUDENT_BIRTH_DATE_INVALID');
   }],
   ['新增遮罩身分證不算有填 → 400', async (srv) => {
     const r = await patch(srv, { students: [{ name: '合成丙', gender: '生理女', birth_date: '2019-04-04', id_number: 'B2****789' }] });
     assert.equal(r.status, 400);
-    assert.ok(r.json.error.includes('身分證字號'));
+    assert.ok(r.json.error.includes('護照號碼'));
   }],
   ['編輯清空已填的生日 → 400，原值不動', async (srv) => {
     const r = await patch(srv, { students: [{ ...s1Same, birth_date: '' }] });
@@ -159,10 +160,11 @@ const cases = [
     assert.equal(students.s1.name, '合成甲改');
   }],
   ['既有舊格式證號原樣存回 → 200，保留原值', async (srv) => {
-    students.s1.id_number = legacyId;
-    const r = await patch(srv, { students: [{ ...s1Same, id_number: legacyId, name: '合成甲改' }] });
+    const oldId = ' ＺＺ－Ｘ ';
+    students.s1.id_number = oldId;
+    const r = await patch(srv, { students: [{ ...s1Same, id_number: oldId, name: '合成甲改' }] });
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(students.s1.id_number, legacyId);
+    assert.equal(students.s1.id_number, oldId);
     assert.equal(students.s1.name, '合成甲改');
   }],
   ['既有舊格式證號改成另一個錯格式 → 400，保留原值', async (srv) => {
@@ -188,7 +190,8 @@ const cases = [
 ];
 
 (async () => {
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const origLog = console.log;
   const origErr = console.error;
   let pass = 0;

@@ -19,6 +19,7 @@ const { pool } = require('../models/db');
 const { writeStudentAudit, diffChanges } = require('./studentAudit');
 const ragic = require('./ragic');
 const { maskName, maskPhone } = require('../utils/piiMask');
+const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 const { normalizePhone, normalizeStudentName } = require('./identityNormalizer');
 const { matchFamilyStudent, withIdFirst } = require('./familyStudentMatch');
 const { createParentIdentityBackofficeTask } = require('./parentIdentityBackoffice');
@@ -760,11 +761,11 @@ function _normalizeStudentName(v) {
  */
 function classifyStudentClaim(ragicStudents, claim) {
   const name = String(claim?.student_name || claim?.name || '').trim();
-  const id   = String(claim?.id_number || '').trim().toUpperCase();
+  const id   = normalizeStudentIdNumber(claim?.id_number);
   if (!name || !id) return 'mismatch';
   const byName = (ragicStudents || []).find((s) => _normalizeStudentName(s.name) === _normalizeStudentName(name));
   if (!byName) return 'not_on_file';
-  const ragicId = String(byName.id_number || '').trim().toUpperCase();
+  const ragicId = normalizeStudentIdNumber(byName.id_number);
   if (!ragicId) return 'no_id_on_file';
   return ragicId === id ? 'matched' : 'mismatch';
 }

@@ -7,8 +7,7 @@
 // 兄弟姊妹常只差最後一字（陳冠宇／陳冠廷）：會新增學員的路徑要關掉 NEAR（allowNear: false），
 // 而 NEAR 對到的那位若登記了不同的身分證，就是另一個孩子，回 null 而不是衝突。
 const { normalizeStudentName } = require('./identityNormalizer');
-
-const normalizeId = (value) => String(value || '').trim().toUpperCase();
+const { normalizeStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 function differsByOneChar(a, b) {
   const x = [...a], y = [...b];
@@ -22,8 +21,8 @@ function differsByOneChar(a, b) {
 // 或 { method, name（登記的正規化姓名）, candidates（同名的登記列，同名重複會有多列） }。
 function matchStudent(candidates, submitted, { allowNear = true } = {}) {
   const name = normalizeStudentName(submitted?.name);
-  const id = normalizeId(submitted?.id_number);
-  const rows = (candidates || []).map((c) => ({ c, name: normalizeStudentName(c.name), id: normalizeId(c.id_number) }));
+  const id = normalizeStudentIdNumber(submitted?.id_number);
+  const rows = (candidates || []).map((c) => ({ c, name: normalizeStudentName(c.name), id: normalizeStudentIdNumber(c.id_number) }));
   const pick = (method, list) => ({ method, name: list[0].name, candidates: list.map((r) => r.c) });
   const idConflict = (list) => Boolean(id) && list.some((r) => r.id && r.id !== id);
 
