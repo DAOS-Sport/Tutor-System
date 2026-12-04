@@ -43,6 +43,7 @@ const ADMIN_ROUTES = [
   ['/settings', () => require('./routes/admin/settings')],
   ['/course-intros', () => require('./routes/admin/courseIntros')],
   ['/checkouts', () => require('./routes/admin/checkouts')],
+  ['/legacy-lookup', () => require('./routes/admin/legacyLookup')],
   ['/enrollments', () => require('./routes/admin/enrollments')],
   ['/sessions', () => require('./routes/admin/sessions')],
   ['/manual-deductions', () => require('./routes/admin/manualDeductions')], // F-R02 手動扣課（非 F-M05 扣課復活）

@@ -1,0 +1,77 @@
+{
+  "courses": [
+    {
+      "id": "course-test-1",
+      "oldId": "sample-1",
+      "student": "測試學員甲",
+      "phone": "0900000001",
+      "coach": "測試教練",
+      "branch": "",
+      "course": "假課程",
+      "total": 4,
+      "used": 1,
+      "remaining": 3,
+      "light": "綠",
+      "status": "可匯入",
+      "reason": "",
+      "raw": {
+        "舊系統單據序號": "sample-1",
+        "電話": "0900000001",
+        "發票號碼": "ZZ00000001"
+      },
+      "records": [
+        {
+          "lesson": 1,
+          "coach": "測試教練",
+          "substitute": false
+        },
+        {
+          "lesson": 2,
+          "coach": "代課測試",
+          "substitute": true
+        }
+      ],
+      "sync": {
+        "checked": true,
+        "checked_at": "2026-01-01T00:00:00Z",
+        "checked_by": "test",
+        "checked_by_label": "測試櫃台"
+      },
+      "oldBranch": "三重館"
+    },
+    {
+      "id": "course-test-2",
+      "oldId": "sample-2",
+      "student": "測試學員乙",
+      "phone": "0900000002",
+      "coach": "測試教練",
+      "branch": "新北高中",
+      "course": "假課程",
+      "total": 2,
+      "used": 2,
+      "remaining": 0,
+      "light": "紅",
+      "status": "不建檔",
+      "reason": "已結案",
+      "raw": {
+        "舊系統單據序號": "sample-2",
+        "電話": "0900000002",
+        "發票號碼": "ZZ00000002"
+      },
+      "records": [
+        {
+          "lesson": 1,
+          "coach": "測試教練",
+          "substitute": false
+        }
+      ],
+      "sync": {
+        "checked": false,
+        "checked_at": null,
+        "checked_by": null,
+        "checked_by_label": null
+      },
+      "oldBranch": ""
+    }
+  ]
+}

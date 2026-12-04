@@ -28,6 +28,10 @@ const ALLOWED = [
     file: 'server/routes/auth.js',
     why: '家長帳號人工救援：敏感身分操作，不屬於任何後台頁面，且需要最高權限。',
   },
+  {
+    file: 'server/routes/admin/legacyLookup.js',
+    why: '舊資料含學員個資，使用者明定僅櫃台及管理員；同時必須受待對帳的動態資源權限約束。',
+  },
 ];
 
 let failures = 0;
@@ -76,6 +80,11 @@ check('名單每一項都寫得出理由', () => {
   for (const a of ALLOWED) {
     assert.ok(a.why && a.why.length > 20, `${a.file} 沒有寫清楚理由`);
   }
+});
+
+check('舊系統反查同時檢查角色及既有資源權限', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server/routes/admin/legacyLookup.js'), 'utf8');
+  assert.match(src, /requireAdminAuth\s*,\s*requireAdminRole\('admin',\s*'manager',\s*'staff'\)\s*,\s*requireResource\('reconcile'\)/);
 });
 
 check('requireResource 有被實際使用（避免整批改成 requireAnyBackoffice 而失效）', () => {
