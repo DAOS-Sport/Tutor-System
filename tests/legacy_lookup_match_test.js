@@ -422,3 +422,54 @@ test('查詢說明照實際行為：需登入後台、有問題的交易排最�
   assert.match(first, /登入/);
   assert.match(first, /有問題的交易排在最前面/);
 });
+
+function sharedInvoiceRow(id, extra) {
+  return {
+    id, oldId: id, student: `測試學員${id}`, parent: '', phone: '0900000001', studentId: 'TS0001',
+    coach: '教練甲', branch: '三重商工', course: '家教1VS1', date: '2026-05-01',
+    total: 6, used: 1, remaining: 5, light: '綠', status: '可匯入', reason: '', issues: [],
+    raw: { '交易編號': 'TX-SHARED', '發票號碼': 'ZZ00000101', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）', '電話': '0900000001' },
+    match: { result: 'NONE', enrollment_id: null, candidates: [] },
+    ...extra,
+  };
+}
+
+test('單館帳號的查詢列表：同發票有館外成員時，群組改標跨館並歸到有問題，不得標成可整組建檔', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const rows = [sharedInvoiceRow('v1'), sharedInvoiceRow('v2')];
+  const groupOf = (result) => {
+    for (const sec of result.sections) {
+      const g = sec.groups.find((x) => x.invoiceKey === 'ZZ00000101');
+      if (g) return { sec: sec.key, ...g };
+    }
+    return null;
+  };
+  // 館內 2 包一致：沒有館外成員時照舊可整組建檔
+  assert.equal(groupOf(queryPackages(rows, {})).statusCode, 'CONSISTENT_READY');
+  // 館外另有 1 包：列表與核對視窗同一套跨館狀態
+  const g = groupOf(queryPackages(rows, {}, { hiddenInvoiceCounts: new Map([['ZZ00000101', 1]]) }));
+  assert.equal(g.statusCode, 'PARTIAL_SCOPE');
+  assert.match(g.statusLabel, /跨館/);
+  assert.equal(g.needsReview, true);
+  assert.equal(g.hiddenInInvoice, 1);
+  assert.equal(g.totalInInvoice, 2);
+  assert.equal(g.sec, 'issues');
+  // 資料核對視窗的同發票統計也不能把館內子集算成「一致」
+  const { summarizeInvoices } = require('../server/legacy-lookup/invoiceReview');
+  const whole = summarizeInvoices(rows);
+  assert.deepEqual([whole.shared, whole.consistent, whole.partialScope], [1, 1, 0]);
+  const scoped = summarizeInvoices([sharedInvoiceRow('v1')], new Map([['ZZ00000101', 1]]));
+  assert.deepEqual([scoped.shared, scoped.consistent, scoped.partialScope], [1, 0, 1]);
+});
+
+test('櫃台清空電話後，發票核對與成員卡用清空後的值，不退回原始匯出的電話', () => {
+  const { evaluateInvoiceGroup, effectivePhone } = require('../server/legacy-lookup/invoiceReview');
+  const cleared = sharedInvoiceRow('v2', { phone: '', overrides: { phone: '' } });
+  const ev = evaluateInvoiceGroup([sharedInvoiceRow('v1'), cleared]);
+  assert.equal(ev.checks.find((c) => c.key === 'phone').status, 'incomplete');
+  assert.notEqual(ev.statusCode, 'CONSISTENT_READY');
+  assert.equal(effectivePhone(cleared), '');
+  // 沒改過電話時，匯出欄位空白仍可退回原始電話
+  assert.equal(effectivePhone({ phone: '', raw: { '電話': '0900000002' } }), '0900000002');
+  assert.equal(effectivePhone({ phone: '0900000003', overrides: { phone: '0900000003' }, raw: { '電話': '0900000002' } }), '0900000003');
+});

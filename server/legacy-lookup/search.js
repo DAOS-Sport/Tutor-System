@@ -5,6 +5,7 @@ const {
   invoiceKey,
   invoiceDisplayMeta,
   evaluateInvoiceGroup,
+  scopedGroupStatus,
   classifyPackageSection,
 } = require('./invoiceReview');
 
@@ -123,7 +124,7 @@ function sectionTitle(key, hasTextSearch) {
   return hasTextSearch ? '其他資料' : '資料無待核對提示';
 }
 
-function queryPackages(allRows, filters = {}) {
+function queryPackages(allRows, filters = {}, { hiddenInvoiceCounts = new Map() } = {}) {
   const textFilters = {
     name: normalizeText(filters.name),
     phone: normalizeText(filters.phone),
@@ -152,7 +153,15 @@ function queryPackages(allRows, filters = {}) {
   }
   const groupEvalByKey = new Map();
   for (const [key, g] of fullGroupByKey.entries()) {
-    groupEvalByKey.set(key, evaluateInvoiceGroup(g.items));
+    // 範圍受限帳號：館外同發票成員只算包數，狀態與核對視窗同一套跨館提示
+    const hiddenCount = g.invoice ? hiddenInvoiceCounts.get(g.invoice) || 0 : 0;
+    const status = scopedGroupStatus(evaluateInvoiceGroup(g.items), g.items.length, hiddenCount);
+    groupEvalByKey.set(key, {
+      statusCode: status.code,
+      statusLabel: status.label,
+      needsReview: status.needsReview,
+      hiddenCount,
+    });
   }
   const groupKeyOf = (row) => {
     const inv = invoiceKey(row);
@@ -275,6 +284,7 @@ function queryPackages(allRows, filters = {}) {
         groupKey: gk,
         invoiceKey: fullGroup?.invoice || null,
         totalInInvoice: fullMembers.length,
+        hiddenInInvoice: groupEval.hiddenCount,
         sectionCount: items.length,
         matchedCount: matchedInInvoice,
         statusCode: groupEval.statusCode,
@@ -355,6 +365,7 @@ function queryPackages(allRows, filters = {}) {
       groupKey: unit.groupKey,
       invoiceKey: unit.invoiceKey,
       totalInInvoice: unit.totalInInvoice,
+      hiddenInInvoice: unit.hiddenInInvoice,
       sectionCount: unit.sectionCount,
       matchedCount: unit.matchedCount,
       statusCode: unit.statusCode,

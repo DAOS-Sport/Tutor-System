@@ -131,7 +131,7 @@ function sectionBannerStyle(key) {
 }
 
 function groupStatusColor(code) {
-  if (code === 'CONFLICT') return 'text-[#c52222] font-bold';
+  if (code === 'CONFLICT' || code === 'PARTIAL_SCOPE') return 'text-[#c52222] font-bold';
   if (code === 'INCOMPLETE') return 'text-[#9a6000] font-semibold';
   if (code === 'CONSISTENT_READY') return 'text-[#16803d] font-semibold';
   return 'text-[#8b6023] font-medium';
@@ -361,7 +361,8 @@ export default function TransactionTable({
                       </td>
                     </tr>
                     {(sec.groups || []).map((grp) => {
-                      const isMulti = grp.totalInInvoice > 1;
+                      const hidden = grp.hiddenInInvoice || 0;
+                      const isMulti = grp.totalInInvoice + hidden > 1;
                       const firstItem = grp.items[0];
                       return (
                         <React.Fragment key={`${sec.key}-${grp.groupKey}`}>
@@ -371,8 +372,13 @@ export default function TransactionTable({
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-bold text-[#193469]">
-                                      同發票 {grp.totalInInvoice} 包・本區 {grp.sectionCount} 包
+                                      同發票 {grp.totalInInvoice + hidden} 包・本區 {grp.sectionCount} 包
                                     </span>
+                                    {hidden > 0 && (
+                                      <span className="font-semibold text-[#c52222]">
+                                        其中 {hidden} 包在其他館別，需由有權限的帳號整組核對
+                                      </span>
+                                    )}
                                     <span className={groupStatusColor(grp.statusCode)}>
                                       {grp.statusLabel}
                                     </span>
@@ -507,7 +513,8 @@ export default function TransactionTable({
                   <span className="font-normal">{sec.count} 筆</span>
                 </div>
                 {(sec.groups || []).map((grp) => {
-                  const isMulti = grp.totalInInvoice > 1;
+                  const hidden = grp.hiddenInInvoice || 0;
+                  const isMulti = grp.totalInInvoice + hidden > 1;
                   const firstItem = grp.items[0];
                   return (
                     <div key={`${sec.key}-${grp.groupKey}`}>
@@ -515,8 +522,13 @@ export default function TransactionTable({
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e2e8f0] bg-[#f8fafc] px-3.5 py-2 text-xs">
                           <div className="space-y-0.5">
                             <div className="font-bold text-[#193469]">
-                              同發票 {grp.totalInInvoice} 包・本區 {grp.sectionCount} 包
+                              同發票 {grp.totalInInvoice + hidden} 包・本區 {grp.sectionCount} 包
                             </div>
+                            {hidden > 0 && (
+                              <div className="font-semibold text-[#c52222]">
+                                其中 {hidden} 包在其他館別，需由有權限的帳號整組核對
+                              </div>
+                            )}
                             <div className={groupStatusColor(grp.statusCode)}>{grp.statusLabel}</div>
                             {grp.matchedCount < grp.totalInInvoice && (
                               <div className="text-[11px] text-[#738094]">

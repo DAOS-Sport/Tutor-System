@@ -43,7 +43,7 @@ function ModalShell({ open, onClose, maxWidthClass = 'md:max-w-2xl', header, chi
 
 export function SourceReconciliationModal({ open, onClose, summaryData }) {
   const s = summaryData?.summary || {};
-  const inv = s.invoices || { groups: 0, formatted: 0, shared: 0, consistent: 0, conflict: 0, incomplete: 0 };
+  const inv = s.invoices || { groups: 0, formatted: 0, shared: 0, consistent: 0, conflict: 0, incomplete: 0, partialScope: 0 };
   const meta = summaryData?.importMeta || {};
   const syncInfo = summaryData?.syncInfo || {};
   const guide = Array.isArray(meta.guide) ? meta.guide : [];
@@ -110,7 +110,8 @@ export function SourceReconciliationModal({ open, onClose, summaryData }) {
         <div className="mt-5">
           <h3 className="text-sm font-bold text-[#193469]">同發票資料核對</h3>
           <p className="mt-1.5 text-xs leading-6 text-[#5b6779]">
-            {inv.shared} 組同號關聯：資料衝突 {inv.conflict} 組、資料不足 {inv.incomplete} 組、交易資料一致 {inv.consistent} 組。
+            {inv.shared} 組同號關聯：資料衝突 {inv.conflict} 組、資料不足 {inv.incomplete} 組、交易資料一致 {inv.consistent} 組
+            {inv.partialScope > 0 ? `、跨館需授權帳號整組核對 ${inv.partialScope} 組` : ''}。
             通過資料比對後，仍須核對來源建檔狀態。
           </p>
         </div>

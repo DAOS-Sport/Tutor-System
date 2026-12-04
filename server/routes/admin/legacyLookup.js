@@ -20,6 +20,7 @@ const {
   evaluateInvoiceGroup,
   countHiddenInvoiceMembers,
   scopedGroupStatus,
+  effectivePhone,
   summarizeInvoices,
 } = require('../../legacy-lookup/invoiceReview');
 const { queryPackages } = require('../../legacy-lookup/search');
@@ -156,7 +157,7 @@ router.get('/manual-pdf', wrap(async (req, res) => {
 }));
 
 router.get('/summary', wrap(async (req, res) => {
-  const [{ rows, syncInfo }, importRows, recordCountRows] = await Promise.all([
+  const [{ rows, syncInfo, hiddenInvoiceCounts }, importRows, recordCountRows] = await Promise.all([
     loadPackagesWithMeta(req),
     req.legacyDb.query(
       'SELECT digest, imported_at, package_count, record_count, metadata FROM lookup_imports ORDER BY imported_at DESC LIMIT 1'
@@ -206,7 +207,7 @@ router.get('/summary', wrap(async (req, res) => {
     if (p.branch) branches.add(p.branch);
   }
 
-  const invoices = summarizeInvoices(rows);
+  const invoices = summarizeInvoices(rows, hiddenInvoiceCounts);
   summary.invoiceGroups = invoices.groups;
   summary.invoices = invoices;
 
@@ -253,8 +254,8 @@ router.get('/summary', wrap(async (req, res) => {
 }));
 
 router.get('/search', wrap(async (req, res) => {
-  const { rows, syncInfo } = await loadPackagesWithMeta(req);
-  const result = queryPackages(rows, req.query);
+  const { rows, syncInfo, hiddenInvoiceCounts } = await loadPackagesWithMeta(req);
+  const result = queryPackages(rows, req.query, { hiddenInvoiceCounts });
   res.json({ ...result, syncInfo });
 }));
 
@@ -293,7 +294,7 @@ router.get('/:id/invoice-review', wrap(async (req, res) => {
       used: m.used,
       remaining: m.remaining,
       date: m.date,
-      phone: m.phone || m.raw?.['電話'] || '',
+      phone: effectivePhone(m),
       account: m.raw?.['雅正帳號'] || m.studentId || '',
       parent: m.parent || m.raw?.['新系統家長姓名'] || '',
       rawInvoice: m.raw?.['發票號碼'] || '',

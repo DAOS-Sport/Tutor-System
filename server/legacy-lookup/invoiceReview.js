@@ -64,6 +64,12 @@ function splitReasons(row) {
     .filter(Boolean);
 }
 
+// 櫃台改過電話（含清空）就用改後的值；沒改過才退回原始匯出欄位
+function effectivePhone(p) {
+  if (p?.overrides && Object.hasOwn(p.overrides, 'phone')) return String(p.overrides.phone ?? '');
+  return p?.phone || p?.raw?.['電話'] || '';
+}
+
 function compareFieldAcrossMembers(members, getter, required) {
   const vals = members.map((m) => normalizeText(getter(m)));
   const nonEmpty = [...new Set(vals.filter(Boolean))];
@@ -110,7 +116,7 @@ function evaluateInvoiceGroup(members) {
     {
       key: 'phone',
       label: '家長／登記電話',
-      ...compareFieldAcrossMembers(list, (m) => m.phone || m.raw?.['電話'], true),
+      ...compareFieldAcrossMembers(list, effectivePhone, true),
     },
     {
       key: 'account',
@@ -266,7 +272,7 @@ function scopedGroupStatus(evaluation, visibleCount, hiddenCount) {
   };
 }
 
-function summarizeInvoices(rows) {
+function summarizeInvoices(rows, hiddenInvoiceCounts = new Map()) {
   const groups = new Map();
   let formatted = 0;
   for (const row of rows) {
@@ -282,9 +288,16 @@ function summarizeInvoices(rows) {
   let consistent = 0;
   let conflict = 0;
   let incomplete = 0;
+  let partialScope = 0;
   for (const g of groups.values()) {
-    if (!g.inv || g.items.length < 2) continue;
+    const hidden = g.inv ? hiddenInvoiceCounts.get(g.inv) || 0 : 0;
+    if (!g.inv || g.items.length + hidden < 2) continue;
     shared++;
+    // 館外另有同發票成員：館內子集的比對不能代表整張發票
+    if (hidden > 0) {
+      partialScope++;
+      continue;
+    }
     const ev = evaluateInvoiceGroup(g.items);
     if (ev.hasConflict) conflict++;
     else if (ev.hasIncomplete) incomplete++;
@@ -297,6 +310,7 @@ function summarizeInvoices(rows) {
     consistent,
     conflict,
     incomplete,
+    partialScope,
   };
 }
 
@@ -325,6 +339,7 @@ module.exports = {
   formatDateSlash,
   splitReasons,
   evaluateInvoiceGroup,
+  effectivePhone,
   countHiddenInvoiceMembers,
   scopedGroupStatus,
   summarizeInvoices,
