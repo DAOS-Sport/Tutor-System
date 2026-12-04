@@ -362,3 +362,63 @@ test('發票欄查詢用與分組相同的正規化：標準號碼查得到含�
   assert.deepEqual(ids({ invoice: 'ZZ0000000' }), ['s1', 's2']);
   assert.deepEqual(ids({ invoice: '00000002' }), ['s2']);
 });
+
+test('燈號篩選擴張同發票成員時，只帶回同樣符合館別、教練、只看剩餘的成員', () => {
+  const { queryPackages } = require('../server/legacy-lookup/search');
+  const row = (id, extra) => ({
+    id, oldId: id, student: `測試學員${id}`, parent: '', phone: '0900000001', studentId: 'TS0001',
+    coach: '教練甲', branch: '三重商工', course: '家教1VS1', date: '2026-05-01',
+    total: 6, used: 1, remaining: 5, light: '綠', status: '可匯入', reason: '', issues: [],
+    raw: { '交易編號': 'TX-SHARED', '發票號碼': 'ZZ00000101', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）' },
+    match: { result: 'NONE', enrollment_id: null, candidates: [] },
+    ...extra,
+  });
+  // g1 與 g2 同發票：g2 在另一館、另一位教練、教練回報結案剩 0
+  const rows = [
+    row('g1'),
+    row('g2', { branch: '新北高中', coach: '教練乙', light: '紅', status: '不轉（教練回報結案）', closedByCoach: true, remaining: 0 }),
+    row('g3', { raw: { '交易編號': 'TX-3', '發票號碼': 'ZZ00000103', '發票號碼檢核': '有效', '發票對應': '確定（當天只有一筆結帳）' } }),
+  ];
+  const ids = (filters) => queryPackages(rows, filters).items.map((i) => i.id).sort();
+  // 只篩燈號：同發票成員照舊一起顯示
+  assert.deepEqual(ids({ light: '綠' }), ['g1', 'g2', 'g3']);
+  // 加上館別／教練／只看剩餘：條件外的同發票成員不得被帶回
+  assert.deepEqual(ids({ light: '綠', branch: '三重商工' }), ['g1', 'g3']);
+  assert.deepEqual(ids({ light: '綠', coach: '教練甲' }), ['g1', 'g3']);
+  const rem = queryPackages(rows, { light: '綠', remaining: '1' });
+  assert.deepEqual(rem.items.map((i) => i.id).sort(), ['g1', 'g3']);
+  assert.equal(rem.items.length, rem.matchedTotal);
+});
+
+test('單館帳號開跨館發票：只計館外同發票包數，狀態不得是單筆，並提示需授權帳號整組核對', () => {
+  const { countHiddenInvoiceMembers, scopedGroupStatus, evaluateInvoiceGroup } = require('../server/legacy-lookup/invoiceReview');
+  const row = (id, branch, invoice) => ({
+    id, oldId: id, student: `測試學員${id}`, branch, light: '綠', status: '可匯入', issues: [],
+    raw: { '發票號碼': invoice, '交易編號': 'TX-1' }, match: { result: 'NONE' },
+  });
+  const all = [row('a', '三重商工', 'ZZ/00000101'), row('b', '新北高中', 'ZZ00000101'), row('c', '新北高中', 'ZZ00000102'), row('d', '三重商工', '')];
+  const visible = all.filter((p) => p.branch === '三重商工');
+  const hidden = countHiddenInvoiceMembers(all, visible);
+  assert.deepEqual([...hidden.entries()], [['ZZ00000101', 1], ['ZZ00000102', 1]]);
+  // 館內只剩 1 包：一般評估是 SINGLE，但有館外成員時要改成跨館狀態
+  const ev = evaluateInvoiceGroup([visible[0]]);
+  assert.equal(ev.statusCode, 'SINGLE');
+  const partial = scopedGroupStatus(ev, 1, hidden.get('ZZ00000101'));
+  assert.equal(partial.code, 'PARTIAL_SCOPE');
+  assert.equal(partial.needsReview, true);
+  assert.match(partial.label, /跨館/);
+  assert.match(partial.description, /另有 1 包/);
+  assert.doesNotMatch(partial.label + partial.description, /單筆/);
+  // 沒有館外成員時維持原評估
+  assert.equal(scopedGroupStatus(ev, 1, 0).code, 'SINGLE');
+});
+
+test('查詢說明照實際行為：需登入後台、有問題的交易排最前面，六段結構不變', async () => {
+  const { LOOKUP_GUIDE_SECTIONS } = await import('../client/admin/src/pages/legacyLookup/constants.js');
+  assert.equal(LOOKUP_GUIDE_SECTIONS.length, 6);
+  const first = LOOKUP_GUIDE_SECTIONS[0].items.join('\n');
+  assert.doesNotMatch(first, /不需登入/);
+  assert.doesNotMatch(first, /有問題的交易排在最後/);
+  assert.match(first, /登入/);
+  assert.match(first, /有問題的交易排在最前面/);
+});

@@ -299,9 +299,13 @@ export default function DetailPanel({
                   </div>
                 )}
 
-                {details.invoiceGroup?.memberCount > 1 && (
+                {(details.invoiceGroup?.memberCount > 1 || details.invoiceGroup?.hiddenMemberCount > 0) && (
                   <div className="mt-2 flex items-center justify-between rounded-lg bg-[#f8fafc] px-3 py-1.5 text-[11px] text-[#475569]">
-                    <span>同發票共 {details.invoiceGroup.memberCount} 包（{details.invoiceGroup.statusLabel}）</span>
+                    <span>
+                      {details.invoiceGroup.hiddenMemberCount > 0
+                        ? `同發票另有 ${details.invoiceGroup.hiddenMemberCount} 包在其他館別（${details.invoiceGroup.statusLabel}）`
+                        : `同發票共 ${details.invoiceGroup.memberCount} 包（${details.invoiceGroup.statusLabel}）`}
+                    </span>
                     <button
                       type="button"
                       onClick={() => onOpenInvoiceReview(details.id)}

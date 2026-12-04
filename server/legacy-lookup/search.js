@@ -208,15 +208,17 @@ function queryPackages(allRows, filters = {}) {
   });
   const matchedIds = new Set(matchedRows.map((p) => p.id));
 
-  // 依燈號或新系統核對篩選（無文字搜尋與單一轉入狀態限制）時，同發票成員一併顯示
+  // 依燈號或新系統核對篩選（無文字搜尋與單一轉入狀態限制）時，同發票成員一併顯示；
+  // 只帶回同樣通過館別、教練、只看剩餘等基底條件的成員，整組資訊留在核對發票視窗
   const expandInvoicePeers = Boolean((lightFilter || transferFilter) && !hasTextSearch && !statusFilter);
   const displayIdSet = new Set(matchedIds);
   if (expandInvoicePeers) {
+    const baseIds = new Set(baseRows.map((p) => p.id));
     for (const p of matchedRows) {
       const gk = groupKeyOf(p);
       const fullGroup = fullGroupByKey.get(gk);
       if (fullGroup && fullGroup.invoice && fullGroup.items.length > 1) {
-        for (const peer of fullGroup.items) displayIdSet.add(peer.id);
+        for (const peer of fullGroup.items) if (baseIds.has(peer.id)) displayIdSet.add(peer.id);
       }
     }
   }

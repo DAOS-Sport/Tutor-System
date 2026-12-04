@@ -235,6 +235,37 @@ function evaluateInvoiceGroup(members) {
   };
 }
 
+// 範圍受限帳號：只數館外同發票的包數，不帶出任何館外課程包資料
+function countHiddenInvoiceMembers(allRows, visibleRows) {
+  const visibleIds = new Set(visibleRows.map((p) => p.id));
+  const counts = new Map();
+  for (const p of allRows) {
+    if (visibleIds.has(p.id)) continue;
+    const key = invoiceKey(p);
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+// 同發票另有館外成員時，館內子集的評估（可能是 SINGLE 或一致）不能代表整張發票
+function scopedGroupStatus(evaluation, visibleCount, hiddenCount) {
+  const base = {
+    code: evaluation.statusCode,
+    label: evaluation.statusLabel,
+    description: evaluation.description,
+    lightCounts: evaluation.lightCounts,
+    needsReview: evaluation.needsReview,
+  };
+  if (!(hiddenCount > 0)) return base;
+  return {
+    ...base,
+    code: 'PARTIAL_SCOPE',
+    label: '跨館發票・需授權帳號整組核對',
+    description: `這張發票另有 ${hiddenCount} 包屬於你無權查看的館別，這裡只列出你可查看的 ${visibleCount} 包，不能當作整張發票的核對結果；請由可查看全部館別的帳號整組核對後再建檔。`,
+    needsReview: true,
+  };
+}
+
 function summarizeInvoices(rows) {
   const groups = new Map();
   let formatted = 0;
@@ -294,6 +325,8 @@ module.exports = {
   formatDateSlash,
   splitReasons,
   evaluateInvoiceGroup,
+  countHiddenInvoiceMembers,
+  scopedGroupStatus,
   summarizeInvoices,
   classifyPackageSection,
 };

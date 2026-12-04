@@ -91,8 +91,13 @@ export default function LegacyLookupPage() {
 
   const loadDetail = useCallback(async (id, { preserveForm = false, background = false } = {}) => {
     if (!id) {
+      // 清掉選取時一併作廢在途的明細請求，並解除表單綁定的課程包，晚到的回應不得回填或被儲存
+      detailGen.current++;
       selectedIdRef.current = null;
+      formOwnerRef.current = null;
+      formBaseRef.current = null;
       setDetails(null);
+      setDetailLoading(false);
       return;
     }
     const gen = ++detailGen.current;
@@ -152,8 +157,7 @@ export default function LegacyLookupPage() {
       const stillOnPage = curId && pageItems.some((item) => item.id === curId);
 
       if (pageItems.length === 0) {
-        selectedIdRef.current = null;
-        setDetails(null);
+        await loadDetail(null);
       } else if (stillOnPage) {
         await loadDetail(curId, { preserveForm: true, background: true });
       } else {

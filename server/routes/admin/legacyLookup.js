@@ -18,6 +18,8 @@ const {
   invoiceKey,
   invoiceDisplayMeta,
   evaluateInvoiceGroup,
+  countHiddenInvoiceMembers,
+  scopedGroupStatus,
   summarizeInvoices,
 } = require('../../legacy-lookup/invoiceReview');
 const { queryPackages } = require('../../legacy-lookup/search');
@@ -115,7 +117,7 @@ async function loadPackagesWithMeta(req) {
   };
 
   const scope = getScopedVenueIds(req);
-  if (scope === null) return { rows: all, syncInfo };
+  if (scope === null) return { rows: all, syncInfo, hiddenInvoiceCounts: new Map() };
 
   const [venues, allowed] = await Promise.all([
     mainPool.query('SELECT id::text AS id, name FROM admin_venues WHERE id::text = ANY($1::text[])', [scope]),
@@ -133,7 +135,8 @@ async function loadPackagesWithMeta(req) {
   const visible = all
     .filter((p) => names.has(String(p.branch || '')))
     .map((p) => filterOrderVisibility(p, allowedIds, allowedRefs));
-  return { rows: visible, syncInfo };
+  // 館外同發票只回包數，讓核對視窗提示要整組核對，館外資料不外流
+  return { rows: visible, syncInfo, hiddenInvoiceCounts: countHiddenInvoiceMembers(all, visible) };
 }
 
 function wrap(fn) {
@@ -256,25 +259,21 @@ router.get('/search', wrap(async (req, res) => {
 }));
 
 router.get('/:id/invoice-review', wrap(async (req, res) => {
-  const { rows } = await loadPackagesWithMeta(req);
+  const { rows, hiddenInvoiceCounts } = await loadPackagesWithMeta(req);
   const target = rows.find((p) => p.id === req.params.id);
   if (!target) return res.status(404).json({ error: '找不到課程包' });
   const invKey = invoiceKey(target);
   const members = invKey ? rows.filter((p) => invoiceKey(p) === invKey) : [target];
   const evaluation = evaluateInvoiceGroup(members);
+  const hiddenMemberCount = invKey ? hiddenInvoiceCounts.get(invKey) || 0 : 0;
   const rawInv = String(target.raw?.['發票號碼'] || '').trim();
 
   res.json({
     invoiceKey: invKey,
     invoiceLabel: invKey || rawInv || '無有效發票',
     memberCount: members.length,
-    groupStatus: {
-      code: evaluation.statusCode,
-      label: evaluation.statusLabel,
-      description: evaluation.description,
-      lightCounts: evaluation.lightCounts,
-      needsReview: evaluation.needsReview,
-    },
+    hiddenMemberCount,
+    groupStatus: scopedGroupStatus(evaluation, members.length, hiddenMemberCount),
     checks: evaluation.checks,
     members: members.map((m) => ({
       id: m.id,
@@ -308,7 +307,7 @@ router.get('/:id/invoice-review', wrap(async (req, res) => {
 }));
 
 router.get('/:id', wrap(async (req, res) => {
-  const { rows } = await loadPackagesWithMeta(req);
+  const { rows, hiddenInvoiceCounts } = await loadPackagesWithMeta(req);
   const item = rows.find((p) => p.id === req.params.id);
   if (!item) return res.status(404).json({ error: '找不到課程包' });
   const [records, audit] = await Promise.all([
@@ -318,6 +317,8 @@ router.get('/:id', wrap(async (req, res) => {
   const invoice = invoiceKey(item);
   const groupMembers = invoice ? rows.filter((p) => invoiceKey(p) === invoice) : [item];
   const groupEval = evaluateInvoiceGroup(groupMembers);
+  const hiddenMemberCount = invoice ? hiddenInvoiceCounts.get(invoice) || 0 : 0;
+  const groupStatus = scopedGroupStatus(groupEval, groupMembers.length, hiddenMemberCount);
   const invoicePeers = invoice
     ? groupMembers.map((p) => ({
         id: p.id, oldId: p.oldId, student: p.student, phone: p.phone, course: p.course,
@@ -331,8 +332,9 @@ router.get('/:id', wrap(async (req, res) => {
     invoiceGroup: {
       invoiceKey: invoice,
       memberCount: groupMembers.length,
-      statusCode: groupEval.statusCode,
-      statusLabel: groupEval.statusLabel,
+      hiddenMemberCount,
+      statusCode: groupStatus.code,
+      statusLabel: groupStatus.label,
     },
     records: records.rows.map((r) => r.data),
     edits: audit.rows,

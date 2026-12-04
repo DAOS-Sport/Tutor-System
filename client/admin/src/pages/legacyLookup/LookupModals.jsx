@@ -210,7 +210,7 @@ export function LookupGuideModal({ open, onClose }) {
 export function InvoiceReviewModal({ open, onClose, review, loading, error }) {
   const statusCode = review?.groupStatus?.code;
   const boxStyle =
-    statusCode === 'CONFLICT'
+    statusCode === 'CONFLICT' || statusCode === 'PARTIAL_SCOPE'
       ? 'border-[#f5b7b1] bg-[#fff4f1] text-[#b42318]'
       : statusCode === 'INCOMPLETE'
         ? 'border-[#f4d08a] bg-[#fffbed] text-[#8b6023]'
@@ -248,7 +248,9 @@ export function InvoiceReviewModal({ open, onClose, review, loading, error }) {
         {!loading && !error && review && (
           <>
             <p className="text-xs text-[#5b6779]">
-              同發票號碼的 {review.memberCount} 包資料完整列在這裡，不因搜尋或篩選而遺漏。
+              {review.hiddenMemberCount > 0
+                ? `這張發票共 ${review.memberCount + review.hiddenMemberCount} 包，你可查看其中 ${review.memberCount} 包；另 ${review.hiddenMemberCount} 包屬於其他館別，需由有權限的帳號整組核對。`
+                : `同發票號碼的 ${review.memberCount} 包資料完整列在這裡，不因搜尋或篩選而遺漏。`}
             </p>
 
             <div className={`mt-3 rounded-xl border p-4 ${boxStyle}`}>
