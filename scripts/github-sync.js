@@ -146,8 +146,9 @@ function failedServerFiles(tap) {
 function runUnit() {
   // Unit has no service dependencies. Keep the child independent of the Replit
   // deployment environment, including Node loaders and module search overrides.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    /^(PATH|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|TMP|TEMP|TMPDIR|TZ|LANG|LC_ALL)$/i.test(name)));
+  const inherited = Object.keys(process.env).filter((name) =>
+    /^(PATH|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|TMP|TEMP|TMPDIR|TZ|LANG|LC_ALL)$/i.test(name));
+  const env = Object.fromEntries(inherited.map((name) => [name, process.env[name]]));
   const r = spawnSync(process.execPath, ['scripts/run-tests.js', 'unit'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28 });
   const out = r.stdout || '';
   const summary = [...out.matchAll(/^── unit：\d+\/\d+ PASS\r?$/gm)].at(-1);
