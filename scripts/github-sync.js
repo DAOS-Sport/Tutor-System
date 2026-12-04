@@ -128,17 +128,27 @@ function status() {
 
 const SERVER_UNIT = 'server/test（node --test）';
 
-function failedServerFiles(tap) {
+function failedServerFiles(output) {
   const dir = path.join(ROOT, 'server', 'test');
   if (!fs.existsSync(dir)) return [];
   const existing = new Set(fs.readdirSync(dir).filter((file) => /^[\w.-]+\.test\.js$/.test(file)));
-  const failed = new Set();
-  for (const block of tap.matchAll(/^( *)not ok [^\r\n]*\r?\n\1  ---\r?\n([\s\S]*?)^\1  \.\.\.\r?$/gm)) {
+  const locations = [];
+  for (const block of output.matchAll(/^( *)not ok [^\r\n]*\r?\n\1  ---\r?\n([\s\S]*?)^\1  \.\.\.\r?$/gm)) {
     const location = /^ *location: '([^'\r\n]+):\d+:\d+'\r?$/m.exec(block[2]);
-    if (!location) continue;
-    const filePath = location[1].replace(/\\+/g, '/');
-    const file = path.posix.basename(filePath);
-    if (existing.has(file) && /(?:^|\/)test\/[^/]+$/.test(filePath)) failed.add(`server/test/${file}`);
+    if (location) locations.push(location[1]);
+  }
+  // Newer Node versions default to the spec reporter even for captured output.
+  const spec = /^✖ failing tests:\r?$/m.exec(output);
+  if (spec) {
+    for (const location of output.slice(spec.index).matchAll(/^test at ([^\r\n]+):\d+:\d+\r?$/gm)) {
+      locations.push(location[1]);
+    }
+  }
+  const failed = new Set();
+  for (const location of locations) {
+    const absolute = path.resolve(path.dirname(dir), location.replace(/\\+/g, '/'));
+    const file = path.relative(dir, absolute);
+    if (existing.has(file)) failed.add(`server/test/${file}`);
   }
   return [...failed].sort();
 }
