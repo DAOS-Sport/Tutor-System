@@ -126,15 +126,45 @@ function status() {
   return { ghAhead, pending };
 }
 
+const SERVER_UNIT = 'server/test（node --test）';
+
+function failedServerFiles(tap) {
+  const dir = path.join(ROOT, 'server', 'test');
+  if (!fs.existsSync(dir)) return [];
+  const existing = new Set(fs.readdirSync(dir).filter((file) => /^[\w.-]+\.test\.js$/.test(file)));
+  const failed = new Set();
+  for (const block of tap.matchAll(/^( *)not ok [^\r\n]*\r?\n\1  ---\r?\n([\s\S]*?)^\1  \.\.\.\r?$/gm)) {
+    const location = /^ *location: '([^'\r\n]+):\d+:\d+'\r?$/m.exec(block[2]);
+    if (!location) continue;
+    const filePath = location[1].replace(/\\+/g, '/');
+    const file = path.posix.basename(filePath);
+    if (existing.has(file) && /(?:^|\/)test\/[^/]+$/.test(filePath)) failed.add(`server/test/${file}`);
+  }
+  return [...failed].sort();
+}
+
 function runUnit() {
-  const r = spawnSync(process.execPath, ['scripts/run-tests.js', 'unit'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const out = (r.stdout || '') + (r.stderr || '');
-  if (!/unit：/.test(out)) return { ok: false, detail: 'unit runner 沒有跑完' };
-  const failed = [...out.matchAll(/^\s+FAIL  (.+)$/gm)].map((m) => m[1].trim());
+  // Unit has no service dependencies. Keep the child independent of the Replit
+  // deployment environment, including Node loaders and module search overrides.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^(PATH|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|TMP|TEMP|TMPDIR|TZ|LANG|LC_ALL)$/i.test(name)));
+  const r = spawnSync(process.execPath, ['scripts/run-tests.js', 'unit'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const out = r.stdout || '';
+  const summary = [...out.matchAll(/^── unit：\d+\/\d+ PASS\r?$/gm)].at(-1);
+  if (!summary || r.error || r.signal) return { ok: false, detail: 'unit runner 沒有跑完' };
+  const trailer = out.slice(summary.index + summary[0].length);
+  const failed = [...trailer.matchAll(/^ {3}FAIL {2}([^\r\n]+)\r?$/gm)].map((m) => m[1]);
+  if (r.status !== 0 && !failed.length) return { ok: false, detail: 'unit 失敗，未取得測試檔名' };
   let known = [];
   try { known = fs.readFileSync(path.join(ROOT, '.github/ci-known-unit-failures.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')); } catch { /* 沒有清單就全部算新失敗 */ }
   const fresh = failed.filter((f) => !known.includes(f));
-  return { ok: fresh.length === 0, detail: fresh.length ? '新增失敗：' + fresh.join(' ') : out.match(/── unit：[^\n]*/)[0] };
+  if (!fresh.length) return { ok: true, detail: summary[0].trimEnd() };
+  const names = fresh.filter((f) => /^tests\/(?:[\w-]+\/)*[\w.-]+\.js$/.test(f));
+  if (fresh.includes(SERVER_UNIT)) names.push(...failedServerFiles(out.slice(0, summary.index)));
+  const missing = fresh.some((f) => f !== SERVER_UNIT && !names.includes(f)) ||
+    (fresh.includes(SERVER_UNIT) && !names.some((f) => f.startsWith('server/test/')));
+  const details = names.length ? `新增失敗：${names.join(' ')}` : 'unit 失敗';
+  return { ok: false, detail: details + (missing ? '（部分失敗未取得檔名）' : '') };
 }
 
 // 三方合併在「去個資後」的空間做：Replit 檔先換成假值，再與 GitHub 的舊版、新版合併，最後換回真值。
@@ -146,6 +176,11 @@ function mergeScrubbed(ours, base, theirs) {
     const r = spawnSync('git', ['merge-file', '-p', f('ours', ours), f('base', base), f('theirs', theirs)], { encoding: 'utf8', maxBuffer: 1 << 28 });
     return r.status === 0 ? r.stdout : null;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function matchesTextBase(local, base, data) {
+  // A newer map can scrub old public literals differently from the base blob.
+  return local === base || local === unscrub(base, data);
 }
 
 function pull({ test = true } = {}) {
@@ -165,10 +200,15 @@ function pull({ test = true } = {}) {
     const exists = fs.existsSync(file);
     const blob = (ref) => git(['cat-file', 'blob', `${ref}:${p}`]);
     if (st === 'D') {
-      // GitHub 刪除：Replit 版去個資後與 GitHub 舊版相同才刪
+      // GitHub 刪除：沿用修改檔案時的基準比對，仍接受正向去個資一致。
       if (!exists) continue;
       const ours = fs.readFileSync(file);
-      const same = isText(ours) ? scrub(ours.toString('utf8'), data).text === blob(gh).toString('utf8') : ours.equals(blob(gh));
+      const base = blob(gh);
+      let same = ours.equals(base);
+      if (!same && isText(ours) && isText(base)) {
+        const local = ours.toString('utf8'), baseText = base.toString('utf8');
+        same = matchesTextBase(local, baseText, data) || scrub(local, data).text === baseText;
+      }
       if (same) git(['rm', '-q', '--', p]); else conflicts.push(p);
       continue;
     }
@@ -185,9 +225,7 @@ function pull({ test = true } = {}) {
     if (exists) {
       const local = fs.readFileSync(file, 'utf8');
       const baseText = base ? base.toString('utf8') : '';
-      // The current map can scrub an old public literal differently. Compare the
-      // actual file with both forms of the baseline before treating it as edited.
-      const matchesBase = base && (local === baseText || local === unscrub(baseText, data));
+      const matchesBase = base && matchesTextBase(local, baseText, data);
       if (!matchesBase) merged = mergeScrubbed(scrub(local, data).text, baseText, theirsText);
     }
     if (merged === null) { conflicts.push(p); continue; }
