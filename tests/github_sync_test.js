@@ -13,6 +13,7 @@ const GHB = path.join(tmp, 'gh.git'), SEED = path.join(tmp, 'seed'), RP = path.j
 const REAL = '0933444555', FAKE = '0900111222', TESTVAL = '0912000000', UNKNOWN = '0955666777';
 const fixture = 'fixture@example.invalid', replacement = 'replacement@example.invalid';
 const localAddress = 'local@example.invalid', publicAddress = 'snapshot@example.invalid';
+const placeholder = 'retained-placeholder@example.invalid';
 
 const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['pipe', 'pipe', 'pipe'] }).toString().trim();
 const write = (dir, f, s) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), s); };
@@ -48,6 +49,7 @@ try {
   write(SEED, 'b.js', `// 測試值 ${TESTVAL}\n`);
   write(SEED, 'literal.js', `// old ${fixture}\n`);
   write(SEED, 'restored.js', `// old ${fixture} ${publicAddress}\n`);
+  write(SEED, 'preserve-literal.js', `const placeholder = '${placeholder}';\n\n// existing feature\n\nconst version = 1;\n`);
   write(SEED, 'delete-literal.js', `// old ${fixture}\n`);
   write(SEED, 'delete-restored.js', `// old ${fixture} ${publicAddress}\n`);
   write(SEED, 'already-diverged.js', '// shared baseline\n');
@@ -59,6 +61,7 @@ try {
   write(RP, 'b.js', `// 測試值 ${TESTVAL}\n`);
   write(RP, 'literal.js', `// old ${fixture}\n`);
   write(RP, 'restored.js', `// old ${fixture} ${localAddress}\n`);
+  write(RP, 'preserve-literal.js', `const placeholder = '${placeholder}';\n\n// existing feature\n\nconst version = 1;\n`);
   write(RP, 'delete-literal.js', `// old ${fixture}\n`);
   write(RP, 'delete-restored.js', `// old ${fixture} ${localAddress}\n`);
   write(RP, 'already-diverged.js', '// older Replit-only edit\n');
@@ -73,7 +76,7 @@ try {
     const map = JSON.parse(read(RP, '.local/github-sync/pii-map.json'));
     const allow = JSON.parse(read(RP, '.local/github-sync/allow.json'));
     assert.deepEqual(map, { [REAL]: FAKE, [localAddress]: publicAddress });
-    assert.deepEqual(allow, [TESTVAL, fixture]);
+    assert.deepEqual(allow, [TESTVAL, fixture, placeholder]);
   });
 
   check('push：Replit 的改動去個資後推上 GitHub，打包檔與 outputs 不動', () => {
@@ -158,6 +161,27 @@ try {
     assert.equal(read(RP, 'restored.js'), `// new fixture ${localAddress}\n`);
     assert.equal(g(RP, 'diff', '--name-only', before, 'HEAD'), 'literal.js\nrestored.js');
     assert.match(tool('status').out, /改過 0 個檔案/);
+  });
+
+  check('pull：保留未改的 Replit 佔位字面值，仍還原 GitHub 新增的假值', () => {
+    const mapPath = '.local/github-sync/pii-map.json';
+    const map = JSON.parse(read(RP, mapPath));
+    write(RP, mapPath, JSON.stringify({ ...map, ['unrelated@example.invalid']: placeholder }));
+    const prefix = `const placeholder = '${placeholder}';\n\n// existing feature\n\nconst version = 2;\n`;
+    write(OTHER, 'preserve-literal.js', prefix + `const newContact = '${publicAddress}';\n`);
+    commit(OTHER, 'change feature without changing its placeholder');
+    g(OTHER, 'push', '-q', 'origin', 'main');
+    const r = tool('pull', '--no-test');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(read(RP, 'preserve-literal.js'), prefix + `const newContact = '${localAddress}';\n`);
+    assert.equal(ghShow('preserve-literal.js'), prefix + `const newContact = '${publicAddress}';`);
+
+    write(OTHER, 'preserve-literal.js', prefix.replace(placeholder, publicAddress));
+    commit(OTHER, 'replace the placeholder itself upstream');
+    g(OTHER, 'push', '-q', 'origin', 'main');
+    const newer = tool('pull', '--no-test');
+    assert.equal(newer.code, 0, newer.out);
+    assert.equal(read(RP, 'preserve-literal.js'), prefix.replace(placeholder, localAddress));
   });
 
   check('pull：unit 在還原後的工作樹執行，隔離外部設定並保留必要環境', () => {

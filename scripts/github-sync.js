@@ -178,13 +178,11 @@ function runUnit() {
   return { ok: false, detail: details + (missing ? '（部分失敗未取得檔名）' : '') };
 }
 
-// 三方合併在「去個資後」的空間做：Replit 檔先換成假值，再與 GitHub 的舊版、新版合併，最後換回真值。
-// 直接把 GitHub 的 patch 套到含真值的檔案，只要改動的行旁邊有個資就會被 git 判成衝突。
-function mergeScrubbed(ours, base, theirs) {
+function mergeText(ours, base, theirs, options = []) {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'github-sync-merge-'));
   try {
     const f = (n, s) => { const p = path.join(dir, n); fs.writeFileSync(p, s); return p; };
-    const r = spawnSync('git', ['merge-file', '-p', f('ours', ours), f('base', base), f('theirs', theirs)], { encoding: 'utf8', maxBuffer: 1 << 28 });
+    const r = spawnSync('git', ['merge-file', '-p', ...options, f('ours', ours), f('base', base), f('theirs', theirs)], { encoding: 'utf8', maxBuffer: 1 << 28 });
     return r.status === 0 ? r.stdout : null;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -192,6 +190,22 @@ function mergeScrubbed(ours, base, theirs) {
 function matchesTextBase(local, base, data) {
   // A newer map can scrub old public literals differently from the base blob.
   return local === base || local === unscrub(base, data);
+}
+
+function mergePulledText(local, base, theirs, data) {
+  // Merge in public form, then preserve local text that the current map would
+  // change on a round trip. Keep restored values from genuinely incoming lines.
+  const matchesBase = base !== null && matchesTextBase(local, base, data);
+  const publicLocal = matchesBase ? base : scrub(local, data).text;
+  const merged = matchesBase ? theirs : mergeText(publicLocal, base ?? '', theirs);
+  if (merged === null) return null;
+
+  const restored = unscrub(merged, data);
+  if (base === null) return restored;
+  const restoredLocal = unscrub(publicLocal, data);
+  // Any content edits were already reconciled above. Incoming text wins over
+  // representation-only differences if Git groups them in the same hunk.
+  return restoredLocal === local ? restored : mergeText(local, restoredLocal, restored, ['--theirs']);
 }
 
 function pull({ test = true } = {}) {
@@ -232,16 +246,12 @@ function pull({ test = true } = {}) {
       continue;
     }
     const theirsText = theirs.toString('utf8');
-    let merged = theirsText;
-    if (exists) {
-      const local = fs.readFileSync(file, 'utf8');
-      const baseText = base ? base.toString('utf8') : '';
-      const matchesBase = base && matchesTextBase(local, baseText, data);
-      if (!matchesBase) merged = mergeScrubbed(scrub(local, data).text, baseText, theirsText);
-    }
-    if (merged === null) { conflicts.push(p); continue; }
+    const restored = exists
+      ? mergePulledText(fs.readFileSync(file, 'utf8'), base ? base.toString('utf8') : null, theirsText, data)
+      : unscrub(theirsText, data);
+    if (restored === null) { conflicts.push(p); continue; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, unscrub(merged, data));
+    fs.writeFileSync(file, restored);
     git(['add', '--', p]);
   }
   if (conflicts.length) rollback('套用 GitHub 的改動時有衝突：' + conflicts.join(' '));
