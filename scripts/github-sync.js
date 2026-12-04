@@ -126,26 +126,86 @@ function status() {
   return { ghAhead, pending };
 }
 
+const SERVER_UNIT = 'server/test（node --test）';
+
+function failedServerFiles(output) {
+  const dir = path.join(ROOT, 'server', 'test');
+  if (!fs.existsSync(dir)) return [];
+  const existing = new Set(fs.readdirSync(dir).filter((file) => /^[\w.-]+\.test\.js$/.test(file)));
+  const locations = [];
+  for (const block of output.matchAll(/^( *)not ok [^\r\n]*\r?\n\1  ---\r?\n([\s\S]*?)^\1  \.\.\.\r?$/gm)) {
+    const location = /^ *location: '([^'\r\n]+):\d+:\d+'\r?$/m.exec(block[2]);
+    if (location) locations.push(location[1]);
+  }
+  // Newer Node versions default to the spec reporter even for captured output.
+  const spec = /^✖ failing tests:\r?$/m.exec(output);
+  if (spec) {
+    for (const location of output.slice(spec.index).matchAll(/^test at ([^\r\n]+):\d+:\d+\r?$/gm)) {
+      locations.push(location[1]);
+    }
+  }
+  const failed = new Set();
+  for (const location of locations) {
+    const absolute = path.resolve(path.dirname(dir), location.replace(/\\+/g, '/'));
+    const file = path.relative(dir, absolute);
+    if (existing.has(file)) failed.add(`server/test/${file}`);
+  }
+  return [...failed].sort();
+}
+
 function runUnit() {
-  const r = spawnSync(process.execPath, ['scripts/run-tests.js', 'unit'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const out = (r.stdout || '') + (r.stderr || '');
-  if (!/unit：/.test(out)) return { ok: false, detail: 'unit runner 沒有跑完' };
-  const failed = [...out.matchAll(/^\s+FAIL  (.+)$/gm)].map((m) => m[1].trim());
+  // Unit has no service dependencies. Keep the child independent of the Replit
+  // deployment environment, including Node loaders and module search overrides.
+  const inherited = Object.keys(process.env).filter((name) =>
+    /^(PATH|HOME|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|TMP|TEMP|TMPDIR|TZ|LANG|LC_ALL)$/i.test(name));
+  const env = Object.fromEntries(inherited.map((name) => [name, process.env[name]]));
+  const r = spawnSync(process.execPath, ['scripts/run-tests.js', 'unit'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const out = r.stdout || '';
+  const summary = [...out.matchAll(/^── unit：\d+\/\d+ PASS\r?$/gm)].at(-1);
+  if (!summary || r.error || r.signal) return { ok: false, detail: 'unit runner 沒有跑完' };
+  const trailer = out.slice(summary.index + summary[0].length);
+  const failed = [...trailer.matchAll(/^ {3}FAIL {2}([^\r\n]+)\r?$/gm)].map((m) => m[1]);
+  if (r.status !== 0 && !failed.length) return { ok: false, detail: 'unit 失敗，未取得測試檔名' };
   let known = [];
   try { known = fs.readFileSync(path.join(ROOT, '.github/ci-known-unit-failures.txt'), 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')); } catch { /* 沒有清單就全部算新失敗 */ }
   const fresh = failed.filter((f) => !known.includes(f));
-  return { ok: fresh.length === 0, detail: fresh.length ? '新增失敗：' + fresh.join(' ') : out.match(/── unit：[^\n]*/)[0] };
+  if (!fresh.length) return { ok: true, detail: summary[0].trimEnd() };
+  const names = fresh.filter((f) => /^tests\/(?:[\w-]+\/)*[\w.-]+\.js$/.test(f));
+  if (fresh.includes(SERVER_UNIT)) names.push(...failedServerFiles(out.slice(0, summary.index)));
+  const missing = fresh.some((f) => f !== SERVER_UNIT && !names.includes(f)) ||
+    (fresh.includes(SERVER_UNIT) && !names.some((f) => f.startsWith('server/test/')));
+  const details = names.length ? `新增失敗：${names.join(' ')}` : 'unit 失敗';
+  return { ok: false, detail: details + (missing ? '（部分失敗未取得檔名）' : '') };
 }
 
-// 三方合併在「去個資後」的空間做：Replit 檔先換成假值，再與 GitHub 的舊版、新版合併，最後換回真值。
-// 直接把 GitHub 的 patch 套到含真值的檔案，只要改動的行旁邊有個資就會被 git 判成衝突。
-function mergeScrubbed(ours, base, theirs) {
+function mergeText(ours, base, theirs, options = []) {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'github-sync-merge-'));
   try {
     const f = (n, s) => { const p = path.join(dir, n); fs.writeFileSync(p, s); return p; };
-    const r = spawnSync('git', ['merge-file', '-p', f('ours', ours), f('base', base), f('theirs', theirs)], { encoding: 'utf8', maxBuffer: 1 << 28 });
+    const r = spawnSync('git', ['merge-file', '-p', ...options, f('ours', ours), f('base', base), f('theirs', theirs)], { encoding: 'utf8', maxBuffer: 1 << 28 });
     return r.status === 0 ? r.stdout : null;
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function matchesTextBase(local, base, data) {
+  // A newer map can scrub old public literals differently from the base blob.
+  return local === base || local === unscrub(base, data);
+}
+
+function mergePulledText(local, base, theirs, data) {
+  // Merge in public form, then preserve local text that the current map would
+  // change on a round trip. Keep restored values from genuinely incoming lines.
+  const matchesBase = base !== null && matchesTextBase(local, base, data);
+  const publicLocal = matchesBase ? base : scrub(local, data).text;
+  const merged = matchesBase ? theirs : mergeText(publicLocal, base ?? '', theirs);
+  if (merged === null) return null;
+
+  const restored = unscrub(merged, data);
+  if (base === null) return restored;
+  const restoredLocal = unscrub(publicLocal, data);
+  // Any content edits were already reconciled above. Incoming text wins over
+  // representation-only differences if Git groups them in the same hunk.
+  return restoredLocal === local ? restored : mergeText(local, restoredLocal, restored, ['--theirs']);
 }
 
 function pull({ test = true } = {}) {
@@ -165,10 +225,15 @@ function pull({ test = true } = {}) {
     const exists = fs.existsSync(file);
     const blob = (ref) => git(['cat-file', 'blob', `${ref}:${p}`]);
     if (st === 'D') {
-      // GitHub 刪除：Replit 版去個資後與 GitHub 舊版相同才刪
+      // GitHub 刪除：沿用修改檔案時的基準比對，仍接受正向去個資一致。
       if (!exists) continue;
       const ours = fs.readFileSync(file);
-      const same = isText(ours) ? scrub(ours.toString('utf8'), data).text === blob(gh).toString('utf8') : ours.equals(blob(gh));
+      const base = blob(gh);
+      let same = ours.equals(base);
+      if (!same && isText(ours) && isText(base)) {
+        const local = ours.toString('utf8'), baseText = base.toString('utf8');
+        same = matchesTextBase(local, baseText, data) || scrub(local, data).text === baseText;
+      }
       if (same) git(['rm', '-q', '--', p]); else conflicts.push(p);
       continue;
     }
@@ -180,15 +245,13 @@ function pull({ test = true } = {}) {
       else conflicts.push(p);
       continue;
     }
-    let merged;
-    if (!exists) merged = theirs.toString('utf8');
-    else {
-      const ours = scrub(fs.readFileSync(file, 'utf8'), data).text;
-      merged = mergeScrubbed(ours, base ? base.toString('utf8') : '', theirs.toString('utf8'));
-    }
-    if (merged === null) { conflicts.push(p); continue; }
+    const theirsText = theirs.toString('utf8');
+    const restored = exists
+      ? mergePulledText(fs.readFileSync(file, 'utf8'), base ? base.toString('utf8') : null, theirsText, data)
+      : unscrub(theirsText, data);
+    if (restored === null) { conflicts.push(p); continue; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, unscrub(merged, data));
+    fs.writeFileSync(file, restored);
     git(['add', '--', p]);
   }
   if (conflicts.length) rollback('套用 GitHub 的改動時有衝突：' + conflicts.join(' '));
