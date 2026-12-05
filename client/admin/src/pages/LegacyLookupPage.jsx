@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { http } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import ImportPanel from './legacyLookup/ImportPanel';
 import CoachCombobox from './legacyLookup/CoachCombobox';
 import DetailPanel from './legacyLookup/DetailPanel';
 import {
@@ -36,6 +38,7 @@ const EMPTY_DRAFT = {
 };
 
 export default function LegacyLookupPage() {
+  const { isAdmin } = useAuth();
   const [summaryData, setSummaryData] = useState(null);
   const [searchResult, setSearchResult] = useState(null);
   const [details, setDetails] = useState(null);
@@ -353,6 +356,11 @@ export default function LegacyLookupPage() {
             {error}
           </div>
         )}
+
+        {summaryData?.imported === false && (
+          <p role="status" className="rounded-lg border border-[#e8ecf0] bg-white px-4 py-3 text-sm">尚未匯入</p>
+        )}
+        {isAdmin && <ImportPanel onImported={() => refresh(false)} />}
 
         {/* Query Panel (§2) */}
         <section className="rounded-[14px] border border-[#e8ecf0] bg-white p-4 shadow-sm">

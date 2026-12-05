@@ -10,15 +10,15 @@ const { ADMIN_ROUTES } = require('../routeRegistry');
 const adminSession = require('../services/adminSession');
 const rolePermissions = require('../services/rolePermissions');
 
-test('未設定舊庫時，已授權反查回 503，其他後台路由仍可用', async (t) => {
-  const previousUrl = process.env.LEGACY_LOOKUP_DATABASE_URL;
-  delete process.env.LEGACY_LOOKUP_DATABASE_URL;
-  t.after(() => {
-    if (previousUrl !== undefined) process.env.LEGACY_LOOKUP_DATABASE_URL = previousUrl;
-    rolePermissions.invalidate();
-  });
+test('首次匯入前查詢正常，只有系統管理員能預覽或確認匯入', async (t) => {
+  t.after(() => rolePermissions.invalidate());
   t.mock.method(adminSession, 'checkToken', async () => null);
-  t.mock.method(pool, 'query', async () => ({ rows: [] }));
+  t.mock.method(pool, 'query', async (sql) => {
+    if (/lookup_(?:packages|imports|records)/.test(sql)) {
+      throw Object.assign(new Error('fixture relation missing'), { code: '42P01' });
+    }
+    return { rows: [] };
+  });
 
   const app = express();
   const testRoutes = new Set(['/legacy-lookup', '/role-permissions']);
@@ -39,8 +39,38 @@ test('未設定舊庫時，已授權反查回 503，其他後台路由仍可用'
   assert.equal((await permissions.json()).role, 'admin');
 
   const lookup = await fetch(`${base}/legacy-lookup/search`, { headers });
-  assert.equal(lookup.status, 503);
-  assert.deepEqual(await lookup.json(), { error: '舊系統資料庫尚未設定' });
+  assert.equal(lookup.status, 200);
+  assert.deepEqual((await lookup.json()).items, []);
+  const summary = await fetch(`${base}/legacy-lookup/summary`, { headers });
+  assert.equal(summary.status, 200);
+  assert.equal((await summary.json()).imported, false);
+
+  const form = new FormData();
+  const courses = [{ id: 'synthetic-1', raw: {}, light: '綠', records: [{}], sync: { checked: false } }];
+  form.append('snapshot', new Blob([JSON.stringify({ courses })]), 'fixture.json');
+  const plan = await fetch(`${base}/legacy-lookup/import/plan`, { method: 'POST', headers, body: form });
+  assert.equal(plan.status, 200);
+  const data = await plan.json();
+  assert.equal(data.source.packages, 1);
+  assert.equal(data.source.records, 1);
+  assert.deepEqual(data.source.lights, { 綠: 1 });
+
+  form.append('sha256', data.sha256);
+  form.set('snapshot', new Blob([JSON.stringify({ courses: [] })]), 'changed.json');
+  const changed = await fetch(`${base}/legacy-lookup/import/apply`, { method: 'POST', headers, body: form });
+  assert.equal(changed.status, 409);
+  await changed.json();
+
+  const staff = signToken({ sub: 'fixture-staff', role: 'staff' });
+  for (const action of ['plan', 'apply']) {
+    const endpoint = `${base}/legacy-lookup/import/${action}`;
+    const denied = await fetch(endpoint, { method: 'POST', headers: { Authorization: `Bearer ${staff}` }, body: form });
+    assert.equal(denied.status, 403);
+    await denied.json();
+    const unsigned = await fetch(endpoint, { method: 'POST', body: form });
+    assert.equal(unsigned.status, 401);
+    await unsigned.json();
+  }
 
   const anonymous = await fetch(`${base}/legacy-lookup/search`);
   assert.equal(anonymous.status, 401);
