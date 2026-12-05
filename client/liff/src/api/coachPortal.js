@@ -17,9 +17,6 @@ export const coachPortalApi = {
   // 是否已設定 LINE channel（未設 → 顯示提示而非空白按鈕）
   status: () => portalHttp.get('/auth/line/status').then((r) => r.data),
 
-  authorizeUrl: (disableAutoLogin) => portalHttp.post('/auth/line', { disableAutoLogin })
-    .then((r) => r.data.authorizeUrl),
-
   // 姓名表單打招呼用：回 LINE 顯示名稱 / 頭像
   tokenInfo: (handoff) =>
     portalHttp.get(`/auth/line/token-info/${encodeURIComponent(handoff)}`).then((r) => r.data),
