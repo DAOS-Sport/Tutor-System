@@ -39,7 +39,7 @@ function redirectUri() {
   return `${publicOrigin()}/api/coach-portal/auth/line/callback`;
 }
 
-function buildAuthorizeUrl(state) {
+function buildAuthorizeUrl(state, { disableAutoLogin = false } = {}) {
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: channelId(),
@@ -47,6 +47,7 @@ function buildAuthorizeUrl(state) {
     state,
     scope: 'profile openid',
   });
+  if (disableAutoLogin) params.set('disable_auto_login', 'true');
   return `${AUTHORIZE_URL}?${params.toString()}`;
 }
 
