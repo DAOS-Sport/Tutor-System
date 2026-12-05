@@ -67,6 +67,7 @@ const UNIT = [
   'tests/admin_group_order_filter_ui_test.js',
   'tests/admin_role_gate_consistency_test.js',
   'tests/admin_return_to_test.js',
+  'tests/admin_legacy_crosslinks_test.js',
   'tests/coach_order_bucket_test.js',
   'tests/liff_nav_consistency_test.js',
   'tests/coach_checkin_badge_style_test.js',
