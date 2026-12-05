@@ -5,6 +5,7 @@ import liff from '@line/liff';
 import App from './App';
 // 與後台共用同一份，見 client/shared/ErrorBoundary.jsx 的說明。
 import ErrorBoundary from '../../shared/ErrorBoundary.jsx';
+import { isExternalPhoneBrowser, liffAppUrl } from './utils/lineLogin';
 import './index.css';
 
 const LIFF_ID_PARENT = import.meta.env.VITE_LIFF_ID_PARENT || import.meta.env.VITE_LIFF_ID;
@@ -76,6 +77,29 @@ function mount() {
   );
 }
 
+function mountPhoneLogin(liffId) {
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <main className="flex min-h-[100dvh] flex-col items-center justify-center px-6 py-10 text-center">
+      <h1 className="mb-6 text-xl font-bold text-brand-primary">家長 LINE 登入</h1>
+      <div className="w-full max-w-[320px] space-y-3">
+        <a
+          href={liffAppUrl(liffId, window.location)}
+          className="block rounded-lg bg-[#06C755] px-4 py-3 font-bold text-white active:opacity-90"
+        >
+          在 LINE App 開啟
+        </a>
+        <button
+          type="button"
+          onClick={() => liff.login({ redirectUri: window.location.href })}
+          className="rounded-lg px-4 py-3 text-sm font-medium text-brand-primary underline"
+        >
+          改用網頁登入
+        </button>
+      </div>
+    </main>
+  );
+}
+
 async function initLiff() {
   if (isDemoPath()) {
     // 直接掛載，不初始化 LIFF、不導 LINE 登入。
@@ -109,6 +133,10 @@ async function initLiff() {
       try { inClient = !!liff.isInClient(); } catch { inClient = false; }
       if (!inClient && hasLocalSession()) {
         mount();
+        return;
+      }
+      if (!inClient && isExternalPhoneBrowser(navigator.userAgent)) {
+        mountPhoneLogin(liffId);
         return;
       }
       liff.login({ redirectUri: window.location.href });
