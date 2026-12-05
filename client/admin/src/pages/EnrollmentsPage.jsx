@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import LoadingSpinner from '../components/LoadingSpinner';
 import DataTable from '../components/DataTable';
@@ -8,6 +9,7 @@ import FilterBar from '../components/FilterBar';
 import useInfiniteList from '../hooks/useInfiniteList';
 import useIsDesktop from '../hooks/useIsDesktop';
 import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../context/PermissionContext';
 import { enrollmentsApi } from '../api/enrollments';
 import { venuesApi } from '../api/venues';
 import { formatTWD, formatTWDateTime, courseTypeLabel, paymentStatusLabel, paymentStatusTone, formatTWDateTimeSeconds, isLegacyImportOrder } from '../utils/format';
@@ -28,9 +30,20 @@ const STATUS_OPTIONS = [
 
 const EDITABLE_STATUSES = ['pending_payment', 'confirmed', 'active'];
 
+// 舊系統轉入的訂單：既有「舊系統轉移」徽章的判斷（ABLEPOS 單據），
+// 或備注寫了單據序號／舊單（雅正轉等手動建檔的單，external_order_no 不是 ABLEPOS）。
+const LEGACY_NOTE_RE = /單據序號|舊單/;
+const isLegacyOrigin = (e) => isLegacyImportOrder(e) || LEGACY_NOTE_RE.test(String(e?.notes || ''));
+
 export default function EnrollmentsPage() {
   const { isStaff, isAdmin, isManager } = useAuth();
+  const { can } = usePermissions();
   const toast = useToast();
+  // ?id=<報名單號>：開頁就直接開那一筆明細（從反查頁跳過來）。只在第一次載入時讀。
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialIdRef = useRef((searchParams.get('id') || '').trim());
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
   const [filters, setFilters] = useState({ status: '', search: '' });
   const [venues, setVenues] = useState([]);
   const [detail, setDetail] = useState(null);
@@ -40,6 +53,36 @@ export default function EnrollmentsPage() {
   const canEdit = isAdmin || isManager || isStaff;
 
   useEffect(() => { venuesApi.list().then(setVenues); }, []);
+
+  // 明細關閉（或讀不到）時把 id 從網址拿掉，網址才不會指著一筆畫面上沒開的單；replace，其他參數保留。
+  function dropIdParam() {
+    setSearchParamsRef.current((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('id');
+      return next;
+    }, { replace: true });
+  }
+  function closeDetail() {
+    setDetail(null);
+    if (searchParams.has('id')) dropIdParam();
+  }
+
+  useEffect(() => {
+    const id = initialIdRef.current;
+    if (!id) return undefined;
+    let cancelled = false;
+    enrollmentsApi.detail(id).then((d) => {
+      if (cancelled) return;
+      if (d) setDetail(d); else dropIdParam();
+    }).catch((e) => {
+      if (cancelled) return;
+      // 403（不在你的場館）、404（沒有這筆）：用後端回的訊息，列表照常顯示，不白畫面。
+      toast.error(e?.response?.data?.error || '讀取這筆報名失敗，請稍後再試');
+      dropIdParam();
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Task #90 修正：多場館櫃檯不再鎖單一主場館。不帶 venueId → 後端依 venue_ids scope
   // 列出「所屬全部場館」的報名（原本 isStaff 帶 user.venue_id 只會看到主場館＝新北）。
@@ -196,7 +239,7 @@ export default function EnrollmentsPage() {
       {detail && !editing && (
         <div
           className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 md:items-center md:px-4"
-          onClick={(e) => e.target === e.currentTarget && setDetail(null)}
+          onClick={(e) => e.target === e.currentTarget && closeDetail()}
           role="dialog"
           aria-modal="true"
           aria-label="報名明細"
@@ -221,6 +264,18 @@ export default function EnrollmentsPage() {
                   <StatusBadge tone={paymentStatusTone(detail.status)}>{paymentStatusLabel(detail.status)}</StatusBadge>
                 </div>
               </div>
+              {/* 舊系統轉入的單：一鍵到反查頁核對（反查後端的單號條件會比對 match.enrollment_id／candidates）。
+                  反查頁硬擋非 admin/manager/staff，所以角色與頁面權限都過了才畫。 */}
+              {canEdit && can('reconcile') && isLegacyOrigin(detail) && (
+                <div className="-mt-2 mb-3 text-xs">
+                  <Link
+                    to={`/reconcile/legacy-lookup?orderNo=${encodeURIComponent(detail.id)}`}
+                    className="font-medium text-brand-teal hover:underline"
+                  >
+                    舊系統反查 →
+                  </Link>
+                </div>
+              )}
               <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-gray-500">家長</dt><dd>{detail.parent_name} ({detail.parent_phone})</dd></div>
                 <div>
@@ -346,7 +401,7 @@ export default function EnrollmentsPage() {
                   <span />
                 )}
                 <button
-                  onClick={() => setDetail(null)}
+                  onClick={closeDetail}
                   className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
                 >
                   關閉

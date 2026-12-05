@@ -1,11 +1,19 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import Sheet from './Sheet';
 import StatusBadge from './StatusBadge';
 import { courseTypeLabel, checkinStatusLabel, formatTWDateTime, checkinSourceLabel } from '../utils/format';
+import { useAuth } from '../context/AuthContext';
+import { usePermissions } from '../context/PermissionContext';
 
 const CHECKIN_TONE = { checked_in: 'green', not_yet: 'gray', absent: 'error' };
 
 export default function SessionDetailModal({ session, venueName, onClose }) {
+  // hooks 必須在下面提早 return 之前（rules of hooks）。
+  const { role } = useAuth();
+  const { can } = usePermissions();
+  // 反查頁硬擋 admin/manager/staff 以外的角色，且要有「待對帳」頁的權限。
+  const canOpenLegacyLookup = ['admin', 'manager', 'staff'].includes(role) && can('reconcile');
   if (!session) return null;
   const deductions = session.deduction_details?.length ? session.deduction_details
     : session.deduction_reason ? [{reason:session.deduction_reason,by:session.deducted_by,at:session.deducted_at,
@@ -64,6 +72,14 @@ export default function SessionDetailModal({ session, venueName, onClose }) {
             <span className="inline-flex flex-wrap items-center gap-1.5">
               <StatusBadge tone="amber">舊系統轉移・不計薪</StatusBadge>
               <span className="text-xs text-gray-600">已於舊系統結算，不計教練堂數{session.legacy_checkin_at ? '（舊系統簽到 ' + formatTWDateTime(session.legacy_checkin_at) + '）' : ''}</span>
+              {canOpenLegacyLookup && session.transaction_no && (
+                <Link
+                  to={`/reconcile/legacy-lookup?orderNo=${encodeURIComponent(session.transaction_no)}`}
+                  className="text-xs font-medium text-brand-teal hover:underline"
+                >
+                  舊系統反查 →
+                </Link>
+              )}
             </span>
           } />}
 

@@ -138,6 +138,8 @@ function build(list = LIST) {
     '../api/enrollments': { enrollmentsApi: {} },
     '../api/checkouts': { checkoutsApi: { list: async () => list } },
     '../api/venues': { venuesApi: { list: async () => [{ id: 'B', name: '測試場館' }] } },
+    // ReconcilePage 的舊系統反查連結用 <Link>；這支只看列表聚焦行為，連結不渲染內容。
+    'react-router-dom': { Link: stubComponent('Link') },
     '../utils/tableExport': { exportEnrollmentsCsv() {}, exportEnrollmentsXlsx: async () => {} },
     '../utils/imagePreview.mjs': { isSupportedImageCandidate: () => false, RECEIPT_IMAGE_ACCEPT: '' },
   });

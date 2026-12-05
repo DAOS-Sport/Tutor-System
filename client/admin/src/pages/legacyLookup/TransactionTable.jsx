@@ -161,6 +161,30 @@ function ReasonChips({ pkg }) {
   );
 }
 
+// 舊單號連結：href 是「這一筆的網址」，所以能複製、能用 Ctrl／Cmd／中鍵開新分頁。
+// 一般左鍵點擊維持頁內選取，並要求展開編輯表單（與直接開網址的效果一致）。
+function OrderLink({ pkg, orderHref, onSelectRow }) {
+  return (
+    <a
+      href={orderHref(pkg.id)}
+      title="開啟這筆訂單與編輯表單（Ctrl＋點擊可在新分頁開啟）"
+      onClick={(e) => {
+        // 一律不往上傳：列本身的 onClick 只「選取」，這裡要的是「選取並展開」，
+        // 帶修飾鍵的點擊交給瀏覽器開新分頁時也不該改動目前這頁的選取。
+        e.stopPropagation();
+        if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onSelectRow(pkg.id, { openEdit: true });
+      }}
+      // 列的 onKeyDown 對 Enter 會 preventDefault（只選取）；連結上要讓 Enter 走瀏覽器原生的點擊。
+      onKeyDown={(e) => e.stopPropagation()}
+      className="rounded-sm hover:underline focus-visible:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#147d76]/40"
+    >
+      舊單號 {pkg.oldId}
+    </a>
+  );
+}
+
 export default function TransactionTable({
   searchResult,
   summaryData,
@@ -176,6 +200,7 @@ export default function TransactionTable({
   onOpenSourceModal,
   onOpenInvoiceReview,
   onSelectRow,
+  orderHref,
   onChangePage,
   onReset,
   onCopy,
@@ -437,7 +462,7 @@ export default function TransactionTable({
                                     </div>
                                   )}
                                   <div className="mt-0.5 text-[13px] font-bold text-[#193469] leading-tight">
-                                    舊單號 {p.oldId}
+                                    <OrderLink pkg={p} orderHref={orderHref} onSelectRow={onSelectRow} />
                                   </div>
                                   <button
                                     type="button"
@@ -586,7 +611,9 @@ export default function TransactionTable({
                                   </div>
                                 )}
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                  <strong className="text-sm text-[#193469]">舊單號 {p.oldId}</strong>
+                                  <strong className="text-sm text-[#193469]">
+                                    <OrderLink pkg={p} orderHref={orderHref} onSelectRow={onSelectRow} />
+                                  </strong>
                                   <button
                                     type="button"
                                     onClick={(e) => { e.stopPropagation(); onCopy(String(p.oldId || ''), '舊單號'); }}

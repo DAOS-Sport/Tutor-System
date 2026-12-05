@@ -12,6 +12,33 @@ import { BACKOFFICE_ROLES } from '../constants/roles.js';
 // 顯示格式為「(代碼) 中文」，無代碼者僅顯示中文。
 const ALL = BACKOFFICE_ROLES;
 
+// 選單項目的小圖標（選用）。項目用字串鍵（icon: 'lookup'）指到這裡，沒設 icon 的項目外觀完全不變。
+// 刻意不在項目物件裡直接放 JSX：tests/admin_role_gate_consistency_test.js 與
+// tests/role_permissions_test.js 用正則逐項掃描 NAV_GROUPS，項目內出現大括號會讓掃描漏掉該項。
+const NAV_ICONS = {
+  // 反查：文件疊一支放大鏡
+  lookup: (
+    <svg
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" />
+      <path d="M13 3l5 5v2" />
+      <path d="M13 3v5h5" />
+      <path d="M8.5 12h2" />
+      <circle cx="15.5" cy="16" r="3.5" />
+      <path d="M18 18.5l3 3" />
+    </svg>
+  ),
+};
+
 const NAV_GROUPS = [
   {
     title: '營運總覽',
@@ -46,7 +73,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/manual-enroll', label: '手動建檔',          roles: ALL },
       { to: '/reconcile',   label: '(F-M02) 待對帳清單', roles: ['admin', 'manager', 'staff'] },
-      { to: '/reconcile/legacy-lookup', label: '舊家教系統反查', roles: ['admin', 'manager', 'staff'], permission: 'reconcile', strictRoles: true },
+      { to: '/reconcile/legacy-lookup', label: '舊家教系統反查', icon: 'lookup', roles: ['admin', 'manager', 'staff'], permission: 'reconcile', strictRoles: true },
       { to: '/enrollments', label: '(F-R02) 所有報名',   roles: ALL },
       { to: '/group-orders', label: '團購審核',          roles: ['admin', 'manager', 'staff'] },
       { to: '/refund',      label: '(F-R04) 退課處理',   roles: ['admin', 'manager', 'staff'] },
@@ -165,7 +192,14 @@ export default function Sidebar({ open = false, onClose }) {
                         }`
                       }
                     >
-                      <span>{item.label}</span>
+                      {item.icon && NAV_ICONS[item.icon] ? (
+                        <span className="flex min-w-0 items-center gap-2">
+                          {NAV_ICONS[item.icon]}
+                          <span>{item.label}</span>
+                        </span>
+                      ) : (
+                        <span>{item.label}</span>
+                      )}
                     </NavLink>
                   </li>
                 ))}
