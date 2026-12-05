@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import LoadingSpinner from '../components/LoadingSpinner';
 import DataTable from '../components/DataTable';
@@ -331,7 +332,7 @@ function LegacyMatchPanel({ match, loading, picked, onToggle, newSessions }) {
         {match.reason === 'COACH_MISMATCH'
           ? `✕ 這張舊發票的課程包不是這位教練的（快照教練：${(match.other_coaches || []).join('、')}）。請確認教練，或改打舊單號。`
           : match.reason === 'EMPTY' ? '請輸入舊系統發票號碼。'
-            : match.reason === 'ERROR' ? '比對失敗，請稍後再試。' : '✕ 快照裡找不到這張舊發票。請回 GPT 網站確認，或改打舊單號。'}
+            : match.reason === 'ERROR' ? '比對失敗，請稍後再試。' : '✕ 快照裡找不到這張舊發票。請到舊家教系統反查確認，或改打舊單號。'}
       </p>
     );
   } else if (match.status === 'ALL_BUILT') {
@@ -423,6 +424,8 @@ function InvoiceModal({ checkout, canReconcile, onCancel, onDone }) {
   const [legacyMode, setLegacyMode] = useState('invoice');
   const [seqInput, setSeqInput] = useState('');
   const [legacyMatch, setLegacyMatch] = useState(null);
+  // 這張付款單目前比對到、還沒建檔的第一個舊單號：給「到舊家教系統反查確認」連結用（拿不到就只有文字）。
+  const legacyLookupSeq = (legacyMatch?.packages || []).find((p) => !p.built)?.seq || '';
   const [matchLoading, setMatchLoading] = useState(false);
   const [picked, setPicked] = useState(() => new Set());
   const newSessions = (checkout.sub_orders || []).reduce((sum, o) => sum + (Number(o.total_sessions) || 0), 0);
@@ -533,7 +536,7 @@ function InvoiceModal({ checkout, canReconcile, onCancel, onDone }) {
         const lg = result?.legacy || {};
         toast.success(`對帳通過（雅正轉），涵蓋舊單 ${(lg.seqs || []).join('、') || '—'}`
           + (Number.isFinite(lg.total) ? `；總 ${lg.total} 堂、舊系統已用 ${lg.used} 堂、剩 ${lg.remaining} 堂` : '')
-          + '；5 分鐘內同步到 GPT 反查網站');
+          + '；5 分鐘內同步到舊家教系統反查');
         onDone();
         return;
       }
@@ -767,7 +770,25 @@ function InvoiceModal({ checkout, canReconcile, onCancel, onDone }) {
 
           <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-700">
             {isLegacy
-              ? `舊系統轉移：對帳後開通此付款單的 ${checkout.sub_orders?.length || 0} 筆子訂單，不寄通知信給家長；涵蓋的舊單號 5 分鐘內同步到 GPT 反查網站。`
+              ? (
+                <>
+                  {`舊系統轉移：對帳後開通此付款單的 ${checkout.sub_orders?.length || 0} 筆子訂單，不寄通知信給家長；涵蓋的舊單號 5 分鐘內同步到舊家教系統反查。`}
+                  {legacyLookupSeq && (
+                    <>
+                      {' '}
+                      {/* 開新分頁：這是還沒送出的對帳表單（含已選的發票照片），同分頁跳走會整個丟掉。 */}
+                      <Link
+                        to={`/reconcile/legacy-lookup?orderNo=${encodeURIComponent(legacyLookupSeq)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold underline hover:text-amber-900"
+                      >
+                        到舊家教系統反查確認
+                      </Link>
+                    </>
+                  )}
+                </>
+              )
               : multiFamily
               ? `對帳後系統將一次開通此付款單的 ${checkout.sub_orders?.length || 0} 筆子訂單，並依家庭分別保存及推播各自的發票。`
               : `對帳後系統將一次開通此付款單的 ${checkout.sub_orders?.length || 0} 筆子訂單，並透過 LINE 推播發票通知給家長。`}
