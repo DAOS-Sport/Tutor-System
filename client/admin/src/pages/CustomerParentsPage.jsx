@@ -31,6 +31,8 @@ export default function CustomerParentsPage() {
   const [venues, setVenues] = useState([]);
   const [filters, setFilters] = useState(() => ({
     ...EMPTY_FILTERS,
+    // 帶 phone 進來（從反查頁／學員頁跳過來）是要「找這個人」：預設的「啟用中」會讓停用的家長查不到。
+    ...(searchParams.get('phone') ? { status: 'all' } : {}),
     phone: searchParams.get('phone') || '',
     name: searchParams.get('name') || '',
   }));

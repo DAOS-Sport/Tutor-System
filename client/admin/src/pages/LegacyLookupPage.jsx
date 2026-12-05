@@ -21,6 +21,8 @@ import {
 
 // 網址參數：?order=<課程包 id>，例如 course-606。
 const ORDER_PARAM = 'order';
+// ?orderNo=<值>：從別的頁面跳過來查單（報名明細、對帳頁、上課紀錄）。?order= 優先於它。
+const ORDER_NO_PARAM = 'orderNo';
 
 function errorMessage(e) {
   return e?.response?.data?.error || '操作失敗，請稍後再試';
@@ -57,6 +59,9 @@ export default function LegacyLookupPage() {
   // 連結指定的課程包：它不在目前這頁時也要留著，否則輪詢會把右側換回第一筆。
   // 使用者自己選了別筆、或改了查詢條件就解除。
   const pinnedIdRef = useRef((searchParams.get(ORDER_PARAM) || '').trim() || null);
+  // ?orderNo=：帶進「單號」搜尋條件並執行搜尋；結果只有一筆命中時當成連結直接開那一筆。只讀第一次。
+  const initialOrderNoRef = useRef(pinnedIdRef.current ? '' : (searchParams.get(ORDER_NO_PARAM) || '').trim());
+  const autoOpenOrderNoRef = useRef(initialOrderNoRef.current || null);
   // 要求 DetailPanel 展開編輯表單。每次換新物件，同一筆再點一次也會重新展開並捲過去。
   const [openEditSignal, setOpenEditSignal] = useState(
     () => (pinnedIdRef.current ? { id: pinnedIdRef.current, seq: 1 } : null)
@@ -67,8 +72,8 @@ export default function LegacyLookupPage() {
   const [detailLoading, setDetailLoading] = useState(false);
 
   // Draft fields: applied when clicking 查詢 or pressing Enter (§2)
-  const [draft, setDraft] = useState(EMPTY_DRAFT);
-  const [applied, setApplied] = useState(EMPTY_DRAFT);
+  const [draft, setDraft] = useState(() => ({ ...EMPTY_DRAFT, orderNo: initialOrderNoRef.current }));
+  const [applied, setApplied] = useState(() => ({ ...EMPTY_DRAFT, orderNo: initialOrderNoRef.current }));
 
   // Immediate filters (§2): coach combobox option, light, status, transfer, sort
   const [coach, setCoach] = useState('');
@@ -123,18 +128,26 @@ export default function LegacyLookupPage() {
     copyText(new URL(orderHref(id), window.location.origin).href, '訂單連結');
   }, [copyText, orderHref]);
 
-  // 把目前選取的課程包寫進網址：replace（不增加歷史紀錄），其他 query 參數原樣保留。
-  // id 為空＝移除 order，避免網址指著一筆、畫面卻顯示另一筆。
-  const syncOrderParam = useCallback((id) => {
-    const cur = searchParamsRef.current.get(ORDER_PARAM) || null;
-    if (cur === (id || null)) return;
+  // 改網址參數：replace（不增加歷史紀錄），沒提到的 query 參數原樣保留。值為空＝移除該參數。
+  const patchUrlParams = useCallback((patch) => {
+    const current = searchParamsRef.current;
+    const changed = Object.entries(patch).some(([key, value]) => (current.get(key) || null) !== (value || null));
+    if (!changed) return;
     setSearchParamsRef.current((prev) => {
       const next = new URLSearchParams(prev);
-      if (id) next.set(ORDER_PARAM, id);
-      else next.delete(ORDER_PARAM);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
       return next;
     }, { replace: true });
   }, []);
+
+  // 把目前選取的課程包寫進網址（同時拿掉 orderNo：已經指到特定一筆了）。
+  // id 為空＝移除 order，避免網址指著一筆、畫面卻顯示另一筆。
+  const syncOrderParam = useCallback((id) => {
+    patchUrlParams(id ? { [ORDER_PARAM]: id, [ORDER_NO_PARAM]: null } : { [ORDER_PARAM]: null });
+  }, [patchUrlParams]);
 
   // 回傳 false 只代表「這次載入失敗」；被較新的請求取代的舊回應不算失敗。
   const loadDetail = useCallback(async (id, { preserveForm = false, background = false } = {}) => {
@@ -206,6 +219,20 @@ export default function LegacyLookupPage() {
       const pageItems = Array.isArray(searchRes.data?.items) ? searchRes.data.items : [];
       const curId = selectedIdRef.current;
       const stillOnPage = curId && pageItems.some((item) => item.id === curId);
+
+      // ?orderNo= 開進來：第一次拿到搜尋結果時判斷一次 —— 剛好只有一筆命中就當成連結直接開那一筆
+      // （鎖定＋展開編輯表單，同 ?order=）；多筆就停在列表。使用者在結果回來前改了單號條件就不套用。
+      const autoOpenNo = autoOpenOrderNoRef.current;
+      if (autoOpenNo) {
+        autoOpenOrderNoRef.current = null;
+        const hits = pageItems.filter((item) => item.filterMatched);
+        if (!pinnedIdRef.current && applied.orderNo === autoOpenNo && searchRes.data?.matchedTotal === 1 && hits.length === 1) {
+          const hitId = hits[0].id;
+          pinnedIdRef.current = hitId;
+          setOpenEditSignal((prev) => ({ id: hitId, seq: (prev?.seq || 0) + 1 }));
+          syncOrderParam(hitId);
+        }
+      }
       const pinnedId = pinnedIdRef.current;
 
       if (pinnedId) {
@@ -271,11 +298,14 @@ export default function LegacyLookupPage() {
     e.preventDefault();
     setApplied({ ...draft });
     setPage(1);
+    // 使用者自己查了：網址上帶進來的 orderNo 不再代表目前的搜尋條件。
+    patchUrlParams({ [ORDER_NO_PARAM]: null });
   }
 
   function handleReset() {
     setDraft(EMPTY_DRAFT);
     setApplied(EMPTY_DRAFT);
+    patchUrlParams({ [ORDER_NO_PARAM]: null });
     setCoach('');
     setLightFilter('');
     setStatusFilter('');
