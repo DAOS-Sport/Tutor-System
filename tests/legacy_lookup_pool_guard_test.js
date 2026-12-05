@@ -15,10 +15,9 @@ Pool.prototype.connect = function (callback) {
   }
   return Promise.resolve(client);
 };
-process.env.LEGACY_LOOKUP_DATABASE_URL = 'postgresql://test@127.0.0.1/test';
-const pool = require('../server/legacy-lookup/db').legacyPool();
+const { pool } = require('../server/models/db');
 
-test('Promise 借出的舊庫連線斷線不會因 error 事件使行程終止', async () => {
+test('Promise 借出的共用主庫連線斷線不會因 error 事件使行程終止', async () => {
   const borrowed = await pool.connect();
   assert.equal(borrowed, client);
   assert.doesNotThrow(() => borrowed.emit('error', Object.assign(new Error('synthetic disconnect'), { code: '57P01' })));
@@ -37,6 +36,5 @@ test('callback 形式原樣交給 pg-pool', () => {
 test.after(async () => {
   Pool.prototype.connect = originalConnect;
   await pool.end();
-  delete process.env.LEGACY_LOOKUP_DATABASE_URL;
 });
 

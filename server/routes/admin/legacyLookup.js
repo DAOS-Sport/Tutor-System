@@ -1,5 +1,6 @@
 'use strict';
 const express = require('express');
+const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const { requireAdminAuth, requireAdminRole, getScopedVenueIds } = require('../../middlewares/adminAuth');
@@ -7,12 +8,14 @@ const { requireResource } = require('../../middlewares/requireResource');
 const { pool: mainPool } = require('../../models/db');
 const { listOrders, decodeCursor } = require('../../services/yazhengSync');
 const { packageFromSheetRow, matchPackages, latestOrdersById } = require('../../services/legacyLookupMatch');
-const { legacyPool } = require('../../legacy-lookup/db');
+const { applyAndVerify, describePlan } = require('../../legacy-lookup/import');
+const { loadExpected } = require('../../legacy-lookup/verify');
 const {
   CLOSED_BY_COACH_STATUS,
   isClosedByCoach,
   effectiveRemaining,
   closedRemainingEditError,
+  parseExport,
 } = require('../../legacy-lookup/export');
 const {
   invoiceKey,
@@ -28,10 +31,29 @@ const { filterOrderVisibility } = require('../../legacy-lookup/scope');
 
 const router = express.Router();
 router.use(requireAdminAuth, requireAdminRole('admin', 'manager', 'staff'), requireResource('reconcile'));
-router.use((req, res, next) => {
-  req.legacyDb = legacyPool();
-  return req.legacyDb ? next() : res.status(503).json({ error: '舊系統資料庫尚未設定' });
-});
+const requireImporter = requireAdminRole('admin');
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 2, fields: 1, fieldSize: 128, parts: 4 },
+}).fields([{ name: 'snapshot', maxCount: 1 }, { name: 'settlement', maxCount: 1 }]);
+
+function receiveExport(req, res, next) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  upload(req, res, (error) => {
+    if (error?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: '每個匯出檔上限為 5 MB' });
+    if (error) return res.status(400).json({ error: '上傳格式錯誤，請重新選擇匯出檔' });
+    const bytes = req.files?.snapshot?.[0]?.buffer;
+    const settlement = req.files?.settlement?.[0]?.buffer;
+    if (!bytes) return res.status(400).json({ error: '請選擇完整匯出 JSON' });
+    try {
+      req.importSnapshot = parseExport(bytes, settlement);
+      req.importFiles = { bytes, settlement };
+    } catch {
+      return res.status(400).json({ error: '匯出檔格式錯誤或資料不完整，請檢查完整匯出與選填的結案匯出' });
+    }
+    return next();
+  });
+}
 
 const STATUS_OPTIONS = [
   '可匯入',
@@ -65,11 +87,18 @@ async function allOrders() {
   return latestOrdersById(orders);
 }
 
+// 建表只在確認匯入時執行。首次匯入前的反查仍可正常開啟。
+function emptyBeforeImport(error) {
+  if (error.code !== '42P01') throw error;
+  return { rows: [], missing: true };
+}
+
 async function loadPackagesWithMeta(req) {
-  const r = await req.legacyDb.query(
+  const r = await mainPool.query(
     `SELECT p.id, p.data, p.overrides, p.scope_branch, c.checked, c.checked_at, c.checked_by, c.checked_by_label, c.updated_at
-      FROM lookup_packages p LEFT JOIN lookup_checks c ON c.package_id=p.id WHERE p.active`
-  );
+      FROM legacy_lookup.lookup_packages p LEFT JOIN legacy_lookup.lookup_checks c ON c.package_id=p.id WHERE p.active`
+  ).catch(emptyBeforeImport);
+  if (r.missing) return { rows: [], hasPackages: false, syncInfo: null, hiddenInvoiceCounts: new Map() };
   const all = r.rows.map((p) => {
     const overrides = p.overrides || {};
     const closed = isClosedByCoach(p.data) || isClosedByCoach(overrides);
@@ -118,7 +147,8 @@ async function loadPackagesWithMeta(req) {
   };
 
   const scope = getScopedVenueIds(req);
-  if (scope === null) return { rows: all, syncInfo, hiddenInvoiceCounts: new Map() };
+  const hasPackages = all.length > 0;
+  if (scope === null) return { rows: all, hasPackages, syncInfo, hiddenInvoiceCounts: new Map() };
 
   const [venues, allowed] = await Promise.all([
     mainPool.query('SELECT id::text AS id, name FROM admin_venues WHERE id::text = ANY($1::text[])', [scope]),
@@ -137,15 +167,34 @@ async function loadPackagesWithMeta(req) {
     .filter((p) => names.has(String(p.branch || '')))
     .map((p) => filterOrderVisibility(p, allowedIds, allowedRefs));
   // 館外同發票只回包數，讓核對視窗提示要整組核對，館外資料不外流
-  return { rows: visible, syncInfo, hiddenInvoiceCounts: countHiddenInvoiceMembers(all, visible) };
+  return { rows: visible, hasPackages, syncInfo, hiddenInvoiceCounts: countHiddenInvoiceMembers(all, visible) };
 }
 
-function wrap(fn) {
+function wrap(fn, failureMessage = '舊系統資料讀取失敗，請稍後再試') {
   return (req, res) => Promise.resolve(fn(req, res)).catch((err) => {
     console.error('[legacy-lookup] 請求失敗', err.code || 'UNKNOWN');
-    res.status(500).json({ error: '舊系統資料讀取失敗，請稍後再試' });
+    res.status(500).json({ error: failureMessage });
   });
 }
+
+router.post('/import/plan', requireImporter, receiveExport, wrap(async (req, res) => {
+  res.json(describePlan(req.importSnapshot));
+}));
+
+router.post('/import/apply', requireImporter, receiveExport, wrap(async (req, res) => {
+  if (req.body?.sha256 !== req.importSnapshot.digest) {
+    return res.status(409).json({ error: '匯出檔與預覽不一致，請重新查看匯入計畫' });
+  }
+  const { bytes, settlement } = req.importFiles;
+  const expected = loadExpected(bytes, settlement);
+  const db = await mainPool.connect();
+  try {
+    const result = await applyAndVerify(db, req.importSnapshot, expected);
+    return res.json({ verification: result.verification });
+  } finally {
+    db.release();
+  }
+}, '匯入未完成，請檢查匯出檔後重試'));
 
 router.get('/manual-pdf', wrap(async (req, res) => {
   const filePath = manualPdfPath();
@@ -157,14 +206,14 @@ router.get('/manual-pdf', wrap(async (req, res) => {
 }));
 
 router.get('/summary', wrap(async (req, res) => {
-  const [{ rows, syncInfo, hiddenInvoiceCounts }, importRows, recordCountRows] = await Promise.all([
+  const [{ rows, hasPackages, syncInfo, hiddenInvoiceCounts }, importRows, recordCountRows] = await Promise.all([
     loadPackagesWithMeta(req),
-    req.legacyDb.query(
-      'SELECT digest, imported_at, package_count, record_count, metadata FROM lookup_imports ORDER BY imported_at DESC LIMIT 1'
-    ).catch(() => ({ rows: [] })),
-    req.legacyDb.query(
-      'SELECT package_id, COUNT(*)::int AS cnt FROM lookup_records GROUP BY package_id'
-    ).catch(() => ({ rows: [] })),
+    mainPool.query(
+      'SELECT digest, imported_at, package_count, record_count, metadata FROM legacy_lookup.lookup_imports ORDER BY imported_at DESC LIMIT 1'
+    ).catch(emptyBeforeImport),
+    mainPool.query(
+      'SELECT package_id, COUNT(*)::int AS cnt FROM legacy_lookup.lookup_records GROUP BY package_id'
+    ).catch(emptyBeforeImport),
   ]);
 
   const visibleIds = new Set(rows.map((p) => p.id));
@@ -248,6 +297,7 @@ router.get('/summary', wrap(async (req, res) => {
     branches: [...branches].sort((a, b) => a.localeCompare(b, 'zh-Hant')),
     hasUnassignedBranch: rows.some((p) => !p.branch),
     statuses: [...STATUS_OPTIONS, ...extraStatuses],
+    imported: Boolean(latestImport) || hasPackages,
     importMeta,
     syncInfo,
   });
@@ -312,8 +362,8 @@ router.get('/:id', wrap(async (req, res) => {
   const item = rows.find((p) => p.id === req.params.id);
   if (!item) return res.status(404).json({ error: '找不到課程包' });
   const [records, audit] = await Promise.all([
-    req.legacyDb.query('SELECT data FROM lookup_records WHERE package_id=$1 ORDER BY position', [item.id]),
-    req.legacyDb.query('SELECT actor_id, actor_label, changed_at, before_data, after_data FROM lookup_edits WHERE package_id=$1 ORDER BY id DESC', [item.id]),
+    mainPool.query('SELECT data FROM legacy_lookup.lookup_records WHERE package_id=$1 ORDER BY position', [item.id]),
+    mainPool.query('SELECT actor_id, actor_label, changed_at, before_data, after_data FROM legacy_lookup.lookup_edits WHERE package_id=$1 ORDER BY id DESC', [item.id]),
   ]);
   const invoice = invoiceKey(item);
   const groupMembers = invoice ? rows.filter((p) => invoiceKey(p) === invoice) : [item];
@@ -359,17 +409,17 @@ router.patch('/:id', wrap(async (req, res) => {
   }
   const closedError = closedRemainingEditError(item, changes);
   if (closedError) return res.status(400).json({ error: closedError });
-  const db = await req.legacyDb.connect();
+  const db = await mainPool.connect();
   try {
     await db.query('BEGIN');
-    const locked = await db.query('SELECT data, overrides FROM lookup_packages WHERE id=$1 AND active FOR UPDATE', [item.id]);
+    const locked = await db.query('SELECT data, overrides FROM legacy_lookup.lookup_packages WHERE id=$1 AND active FOR UPDATE', [item.id]);
     if (!locked.rowCount) { await db.query('ROLLBACK'); return res.status(404).json({ error: '找不到課程包' }); }
     const current = { ...locked.rows[0].data, ...locked.rows[0].overrides };
     const before = Object.fromEntries(Object.keys(changes).map((k) => [k, current[k] ?? null]));
     const overrides = { ...locked.rows[0].overrides, ...changes };
-    await db.query('UPDATE lookup_packages SET overrides=$2::jsonb WHERE id=$1', [item.id, JSON.stringify(overrides)]);
+    await db.query('UPDATE legacy_lookup.lookup_packages SET overrides=$2::jsonb WHERE id=$1', [item.id, JSON.stringify(overrides)]);
     await db.query(
-      'INSERT INTO lookup_edits(package_id,actor_id,actor_label,before_data,after_data) VALUES($1,$2,$3,$4::jsonb,$5::jsonb)',
+      'INSERT INTO legacy_lookup.lookup_edits(package_id,actor_id,actor_label,before_data,after_data) VALUES($1,$2,$3,$4::jsonb,$5::jsonb)',
       [item.id, String(req.adminUser.sub), req.adminUser.name || req.adminUser.username || null, JSON.stringify(before), JSON.stringify(changes)]
     );
     await db.query('COMMIT');
@@ -387,8 +437,8 @@ router.put('/:id/check', wrap(async (req, res) => {
   const { rows } = await loadPackagesWithMeta(req);
   const item = rows.find((p) => p.id === req.params.id);
   if (!item) return res.status(404).json({ error: '找不到課程包' });
-  await req.legacyDb.query(
-    `INSERT INTO lookup_checks(package_id, checked, checked_at, checked_by, checked_by_label, updated_at)
+  await mainPool.query(
+    `INSERT INTO legacy_lookup.lookup_checks(package_id, checked, checked_at, checked_by, checked_by_label, updated_at)
       VALUES ($1,$2,NOW(),$3,$4,NOW()) ON CONFLICT(package_id) DO UPDATE SET checked=EXCLUDED.checked,
       checked_at=EXCLUDED.checked_at,checked_by=EXCLUDED.checked_by,checked_by_label=EXCLUDED.checked_by_label,updated_at=EXCLUDED.updated_at`,
     [item.id, req.body.checked, String(req.adminUser.sub), req.adminUser.name || req.adminUser.username || null]

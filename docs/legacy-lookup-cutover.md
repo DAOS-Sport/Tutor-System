@@ -1,39 +1,17 @@
-# 舊家教系統反查：切換步驟
+# 舊家教系統反查切換
 
-本頁是主人執行的操作；合併、正式匯入與 Publish 由主人決定。匯出檔含個資，保留在受保護的本機路徑，不放 Git、公開 repo、Replit 工作目錄或截圖。
+反查資料存於家教 Replit 既有的 PostgreSQL（`DATABASE_URL`），反查表放在 `legacy_lookup` schema。第一次確認匯入時建立 schema 和資料表。開發站與正式站使用同一個後台匯入區，各自寫入所在環境的資料庫。
 
-1. 確認此 PR 已合併。先讓櫃台停止在舊站勾選或修改，再由主人重新匯出並保留完整檔案，避免匯出後的新操作遺漏。
-2. 在 [Neon Console](https://neon.com/docs/manage/databases) 選家教系統的專案和正確的正式 branch，進入 **Postgres database → Databases → Add database**，新建另一個 database（例如 `legacy_lookup`）並選擇 owner。確認新連線字串指向新 database，不是主庫。使用有權在新庫建立資料表的帳號。
-3. 在 Replit 的 [Secrets](https://docs.replit.com/core-concepts/project-editor/app-setup/secrets) 新增 `LEGACY_LOOKUP_DATABASE_URL`，值為新庫的連線字串；在 **Publishing → Adjust settings → Production app secrets** 也確認正式環境有同名設定。不要把值貼到聊天或文件。
-4. 合併後，在家教 Replit Shell 依既有流程執行 `node scripts/github-sync.js sync`，確認拉到合併版本且工作目錄乾淨。不要在 Replit 專案目錄上傳匯出檔。
-5. 在有 Node.js、此版本程式及 server 依賴的受信任 Windows 本機 PowerShell 7，切到此版本 Tutor-System 根目錄，依提示輸入新庫的連線字串，將範例路徑換成真正的本機匯出檔路徑：
+匯出檔含個資，請保留在受保護的本機位置，從已登入的 Replit 後台選取。每檔上限 5 MB。上傳內容在請求的記憶體中處理。
 
-   ```powershell
-   $env:LEGACY_LOOKUP_DATABASE_URL = Read-Host '貼上新建的舊資料庫連線字串' -MaskInput
-   $exportPath = 'D:\私密路徑\legacy-course-desk-export.json'
-   node server/legacy-lookup/import.js plan $exportPath
-   ```
+1. **櫃台停改。** 請櫃台停止在舊站勾選核對或編輯，然後重新取得完整匯出 JSON。如另有教練回報結案 JSON，一併準備。
+2. **同步。** 合併後，在家教 Replit Shell 執行 `node scripts/github-sync.js sync`。確認工作目錄乾淨且版本包含此功能。
+3. **Run。** 啟動 Replit 開發站，使用系統管理員帳號登入後台。
+4. **先在開發站匯入。** 到「舊家教系統反查」，展開「匯入舊資料」。選取完整匯出檔與選填結案檔，按「查看匯入計畫」。對照課程包、逐堂、燈號和結案包筆數，再按「確認匯入」。等到頁面顯示核對 **PASS**。這一步會先在開發庫建立 `legacy_lookup`。
+5. **Publish。** 看 Replit 的資料庫變更清單。這次反查結構應只有新增。**看到任何 DROP 就按 Cancel**，回頭核對兩邊結構。
+6. **在正式站匯入。** 在已發布的正式後台重做第 4 步，用同一份完整匯出與選填結案檔。重跑不會產生重複資料，匯出後更新的櫃台核對會保留。
+7. **核對。** 確認正式頁面顯示 **PASS**，並核對來源與實收數字。用管理員和櫃台帳號各查一筆已知資料，檢查館別、逐堂、發票群組與櫃台核對。若顯示 **FAIL**，本次匯入會回滾。保留去識別的核對數字，先確認匯出檔和差異原因。
+8. **停用舊站同步。** 正式頁核對完成、櫃台已接手後，移除或清空 Replit 正式設定的 `YZ_WEBHOOK_URL`。依 Replit 提示套用並確認舊站推送已停。保留 `YZ_WEBHOOK_SECRET` 供必要時恢復。
+9. **移除 GPT 網站。** 確認正式反查和櫃台流程可正常使用後，由主人移除舊網站。
 
-   先看 plan 印出的 database 名稱及 host，確認是新開的那個資料庫，再執行：
-
-   ```powershell
-   node server/legacy-lookup/import.js apply $exportPath
-   # 若另有獨立的教練回報結案匯出檔，可一併合併（冪等，不會重複建包或清掉既有櫃台核對）：
-   # node server/legacy-lookup/import.js apply $exportPath --settlement 'D:\私密路徑\coach-settlement.json'
-   # 或僅單獨更新結案課程包（不動其他活躍包）：
-   # node server/legacy-lookup/import.js apply-settlement 'D:\私密路徑\coach-settlement.json'
-   ```
-
-   apply 成功後執行獨立核對，並清除本次 PowerShell 行程裡的連線變數：
-
-   ```powershell
-   node server/legacy-lookup/verify.js $exportPath
-   Remove-Item Env:\LEGACY_LOOKUP_DATABASE_URL
-   ```
-
-   verify 應為 `PASS`。重跑不新增重複包／紀錄，並保留比來源更新的櫃台核對。若報錯或數字不同先停，保留去識別結果，不要改主庫或清空重來。
-6. 在 Replit 確認正式 Secrets 後按 Publish。登入正式後台「舊家教系統反查」，先以管理員及櫃台帳號核對各自可查的館別、5 欄位搜尋、教練搜尋選單、燈號即時筆數、轉入狀態（含「不轉（教練回報結案）」8 包標紅、剩餘強制 0、不入已轉入區）、新系統核對、分區、同發票群組與 10 項一致性核對視窗、明細與 41 原始欄位、三個輔助視窗，以及櫃台已核對勾選與編輯留痕。比對與舊站有兩處刻意不同：發票去掉分隔符號後再比；多包搶同一張待確認候選發票時判為「待確認」。12/02 匯出基準為 768 包、4,608 筆逐堂、4,608／1,528／3,061 堂、綠／黃／紅 269／454／45（含教練回報結案 8 包／48 筆逐堂／已用 29／剩餘強制 0）；同發票 630 組（有效格式 402 組、共用 73 組：一致 56／衝突 8／資料不足 9）。原館別空白時依舊館別歸屬後，三民高中 231、三重商工 192、新北高中 312、僅管理員可見 33。舊摘要 4,614 筆含已刪包的 6 筆，與匯出 4,608 差異已對照原表。
-7. 新頁與匯出核對完成後，在 Replit 正式設定中移除或清空 `YZ_WEBHOOK_URL`，保留 `YZ_WEBHOOK_SECRET` 以利必要時恢復；依 Replit 提示套用正式設定並確認不再推送。程式 `server/services/yazhengSync.js` 的 `webhookConfig` 在 URL 未設定時停用推送。不要提前關閉舊站仍需使用的同步。
-8. 確認新系統在正式站能完整使用、櫃台已接手、舊資料與勾選皆核對無誤後，最後才由主人移除 GPT 網站。
-
-原版教學手冊 PDF 含敏感資料疑慮，未納入公開 repo；頁面內建去識別 8 頁投影片檢視器，如需於私密伺服器提供原版 PDF 下載，可設定環境變數 `LEGACY_LOOKUP_MANUAL_PDF_PATH` 指向伺服器本機私密 PDF 路徑（仍受後台登入與權限保護）。正式環境與部署結果均須現場實查。
+頁面內建去識別的教學手冊。若要提供私密原版 PDF，可用 `LEGACY_LOOKUP_MANUAL_PDF_PATH` 指向伺服器檔案。下載沿用後台登入與權限。

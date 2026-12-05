@@ -26,7 +26,7 @@ function normalizeCourse(course) {
     course.closedByCoach === true &&
     course.status === CLOSED_BY_COACH_STATUS &&
     course.light === '紅' &&
-    Number(course.remaining) === 0
+    course.remaining === 0
   ) {
     return course;
   }
@@ -118,8 +118,7 @@ function parseSettlementJson(parsed) {
   return normalized;
 }
 
-function readSettlementExport(filePath) {
-  const bytes = fs.readFileSync(filePath);
+function parseSettlementExport(bytes) {
   let parsed;
   try { parsed = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')); }
   catch { throw new Error('結案匯出檔不是有效的 JSON'); }
@@ -155,12 +154,15 @@ function mergeSettlementCourses(baseCourses, settlementCourses) {
   return { courses: result, updated, added };
 }
 
-function readExport(filePath, options = {}) {
-  const bytes = fs.readFileSync(filePath);
+function readSettlementExport(filePath) {
+  return parseSettlementExport(fs.readFileSync(filePath));
+}
+
+function parseExport(bytes, settlementBytes) {
   let parsed;
   try { parsed = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')); }
   catch { throw new Error('匯出檔不是有效的 JSON'); }
-  const rawCourses = Array.isArray(parsed) ? parsed : parsed.courses;
+  const rawCourses = Array.isArray(parsed) ? parsed : parsed?.courses;
   if (!Array.isArray(rawCourses)) throw new Error('匯出格式需包含完整 courses 陣列');
   const ids = new Set();
   const courses = rawCourses.map((course) => {
@@ -172,10 +174,9 @@ function readExport(filePath, options = {}) {
   const hash = crypto.createHash('sha256').update(bytes);
   let finalCourses = courses;
   let settlementMerge = null;
-  if (options.settlementPath) {
-    const settlementBytes = fs.readFileSync(options.settlementPath);
+  if (settlementBytes) {
     hash.update(settlementBytes);
-    const settlement = readSettlementExport(options.settlementPath);
+    const settlement = parseSettlementExport(settlementBytes);
     const merged = mergeSettlementCourses(courses, settlement.courses);
     finalCourses = merged.courses;
     settlementMerge = { total: settlement.courses.length, updated: merged.updated, added: merged.added };
@@ -186,6 +187,10 @@ function readExport(filePath, options = {}) {
     metadata: extractMetadata(parsed),
     settlementMerge,
   };
+}
+
+function readExport(filePath, { settlementPath } = {}) {
+  return parseExport(fs.readFileSync(filePath), settlementPath ? fs.readFileSync(settlementPath) : null);
 }
 
 function summarize(courses) {
@@ -247,6 +252,7 @@ module.exports = {
   effectiveRemaining,
   closedRemainingEditError,
   normalizeCourse,
+  parseExport,
   readExport,
   readSettlementExport,
   mergeSettlementCourses,
