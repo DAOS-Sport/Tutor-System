@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   COUNTER_EDIT_FIELDS,
   RAW_FIELD_ORDER,
@@ -44,11 +44,36 @@ export default function DetailPanel({
   onToggleCheck,
   onOpenInvoiceReview,
   onCopy,
+  onCopyOrderLink,
+  openEditSignal,
   panelRef,
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
+
+  // 父層要求展開某一筆的編輯表單（網址 ?order= 開進來，或點舊單號連結）。
+  // 要等「那一筆」的明細載入完才動作：signal 到的時候 details 可能還是上一筆。
+  // handledSignalRef 讓同一個 signal 只處理一次，之後每 10 秒的背景刷新不會把使用者收合的表單又打開。
+  const detailsId = details?.id || null;
+  const editSectionRef = useRef(null);
+  const handledSignalRef = useRef(null);
+  const scrollToEditRef = useRef(false);
+
+  useEffect(() => {
+    if (!openEditSignal || !detailsId) return;
+    if (openEditSignal.id !== detailsId || handledSignalRef.current === openEditSignal) return;
+    handledSignalRef.current = openEditSignal;
+    scrollToEditRef.current = true;
+    setEditOpen(true);
+  }, [openEditSignal, detailsId]);
+
+  // 表單渲染出來之後才捲過去（展開前它還不在畫面上）。
+  useEffect(() => {
+    if (!scrollToEditRef.current || !editOpen || !editSectionRef.current) return;
+    scrollToEditRef.current = false;
+    editSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [editOpen, detailsId, openEditSignal]);
 
   const sortedRecords = useMemo(() => sortLessonRecords(details?.records || []), [details?.records]);
 
@@ -126,7 +151,7 @@ export default function DetailPanel({
                 className="flex items-start justify-between gap-2 rounded-xl px-3.5 py-2.5"
               >
                 <span className="shrink-0 text-xs font-bold">{badge.text}</span>
-                <div className="flex min-w-0 items-center justify-end gap-2">
+                <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
                   <span className="break-words text-right text-xs font-bold leading-snug">
                     {details.student || '—'}・舊單號 {details.oldId}
                   </span>
@@ -136,6 +161,14 @@ export default function DetailPanel({
                     className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-bold text-[#193469] hover:bg-[#f4f6f9]"
                   >
                     複製
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCopyOrderLink(details.id)}
+                    title="複製這筆訂單的連結（打開後直接顯示這筆與編輯表單）"
+                    className="shrink-0 rounded bg-white px-2 py-0.5 text-[11px] font-bold text-[#193469] hover:bg-[#f4f6f9]"
+                  >
+                    複製連結
                   </button>
                 </div>
               </div>
@@ -503,7 +536,7 @@ export default function DetailPanel({
               </div>
 
               {/* Counter Operations Form (Task Item 3 — preserved without obscuring GPT view) */}
-              <div className="rounded-xl border border-[#d6dde6] bg-[#f8fafc] p-3">
+              <div ref={editSectionRef} className="scroll-mt-2 rounded-xl border border-[#d6dde6] bg-[#f8fafc] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#193469]">櫃台核對與操作</span>
                   <button

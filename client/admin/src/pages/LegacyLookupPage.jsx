@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useHref, useLocation, useSearchParams } from 'react-router-dom';
 import { http } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import ImportPanel from './legacyLookup/ImportPanel';
@@ -17,6 +18,9 @@ import {
   shouldResetForm,
   mergeFormDraft,
 } from './legacyLookup/constants';
+
+// 網址參數：?order=<課程包 id>，例如 course-606。
+const ORDER_PARAM = 'order';
 
 function errorMessage(e) {
   return e?.response?.data?.error || '操作失敗，請稍後再試';
@@ -39,6 +43,24 @@ const EMPTY_DRAFT = {
 
 export default function LegacyLookupPage() {
   const { isAdmin } = useAuth();
+
+  // 網址 ?order=<課程包 id>：打開頁面就選取那筆、載入明細，並展開「櫃台核對與操作」的編輯表單。
+  // 只在第一次載入時讀；之後由頁內選取回寫網址，不反過來驅動選取。
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const pageHref = useHref(pathname);
+  // 放 ref：refresh 的依賴不能跟著網址變，否則每次回寫網址都會重打一輪查詢。
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
+  const setSearchParamsRef = useRef(setSearchParams);
+  setSearchParamsRef.current = setSearchParams;
+  // 連結指定的課程包：它不在目前這頁時也要留著，否則輪詢會把右側換回第一筆。
+  // 使用者自己選了別筆、或改了查詢條件就解除。
+  const pinnedIdRef = useRef((searchParams.get(ORDER_PARAM) || '').trim() || null);
+  // 要求 DetailPanel 展開編輯表單。每次換新物件，同一筆再點一次也會重新展開並捲過去。
+  const [openEditSignal, setOpenEditSignal] = useState(
+    () => (pinnedIdRef.current ? { id: pinnedIdRef.current, seq: 1 } : null)
+  );
   const [summaryData, setSummaryData] = useState(null);
   const [searchResult, setSearchResult] = useState(null);
   const [details, setDetails] = useState(null);
@@ -92,6 +114,29 @@ export default function LegacyLookupPage() {
     }
   }, [showToast]);
 
+  // 這一筆的網址（含網站子路徑 /admin）。表格連結用相對路徑，複製用完整網址。
+  const orderHref = useCallback(
+    (id) => `${pageHref}?${ORDER_PARAM}=${encodeURIComponent(id)}`,
+    [pageHref]
+  );
+  const copyOrderLink = useCallback((id) => {
+    copyText(new URL(orderHref(id), window.location.origin).href, '訂單連結');
+  }, [copyText, orderHref]);
+
+  // 把目前選取的課程包寫進網址：replace（不增加歷史紀錄），其他 query 參數原樣保留。
+  // id 為空＝移除 order，避免網址指著一筆、畫面卻顯示另一筆。
+  const syncOrderParam = useCallback((id) => {
+    const cur = searchParamsRef.current.get(ORDER_PARAM) || null;
+    if (cur === (id || null)) return;
+    setSearchParamsRef.current((prev) => {
+      const next = new URLSearchParams(prev);
+      if (id) next.set(ORDER_PARAM, id);
+      else next.delete(ORDER_PARAM);
+      return next;
+    }, { replace: true });
+  }, []);
+
+  // 回傳 false 只代表「這次載入失敗」；被較新的請求取代的舊回應不算失敗。
   const loadDetail = useCallback(async (id, { preserveForm = false, background = false } = {}) => {
     if (!id) {
       // 清掉選取時一併作廢在途的明細請求，並解除表單綁定的課程包，晚到的回應不得回填或被儲存
@@ -101,14 +146,14 @@ export default function LegacyLookupPage() {
       formBaseRef.current = null;
       setDetails(null);
       setDetailLoading(false);
-      return;
+      return true;
     }
     const gen = ++detailGen.current;
     selectedIdRef.current = id;
     if (!background) setDetailLoading(true);
     try {
       const r = await http.get(`/legacy-lookup/${encodeURIComponent(id)}`, { skipAuthRedirect: background });
-      if (gen !== detailGen.current) return;
+      if (gen !== detailGen.current) return true;
       const nextBase = initialForm(r.data);
       if (shouldResetForm({ preserveForm, formOwnerId: formOwnerRef.current, responseId: r.data.id })) {
         setForm(nextBase);
@@ -120,8 +165,11 @@ export default function LegacyLookupPage() {
       formBaseRef.current = nextBase;
       setDetails(r.data);
       setError('');
+      return true;
     } catch (e) {
-      if (gen === detailGen.current && !background) setError(errorMessage(e));
+      if (gen !== detailGen.current) return true;
+      if (!background) setError(errorMessage(e));
+      return false;
     } finally {
       if (gen === detailGen.current) setDetailLoading(false);
     }
@@ -158,12 +206,22 @@ export default function LegacyLookupPage() {
       const pageItems = Array.isArray(searchRes.data?.items) ? searchRes.data.items : [];
       const curId = selectedIdRef.current;
       const stillOnPage = curId && pageItems.some((item) => item.id === curId);
+      const pinnedId = pinnedIdRef.current;
 
-      if (pageItems.length === 0) {
+      if (pinnedId) {
+        // 網址指定的課程包：不在目前這頁也留著。只有第一次（前景）載入失敗才放棄鎖定，
+        // 輪詢時偶發的失敗不該讓右側被換成別筆。失敗時錯誤照一般的明細錯誤顯示在頁面上方。
+        const firstLoad = curId !== pinnedId;
+        const ok = await loadDetail(pinnedId, { preserveForm: !firstLoad, background: !firstLoad });
+        if (!ok && firstLoad && pinnedIdRef.current === pinnedId) pinnedIdRef.current = null;
+      } else if (pageItems.length === 0) {
+        syncOrderParam(null);
         await loadDetail(null);
       } else if (stillOnPage) {
         await loadDetail(curId, { preserveForm: true, background: true });
       } else {
+        // 自動換成第一筆（不是使用者選的）：網址上的 order 已經不是畫面上這一筆，拿掉。
+        syncOrderParam(null);
         await loadDetail(pageItems[0].id, { preserveForm: false, background });
       }
     } catch (e) {
@@ -171,7 +229,18 @@ export default function LegacyLookupPage() {
       setSyncState('error');
       if (!background) setError(errorMessage(e));
     }
-  }, [applied, coach, lightFilter, statusFilter, transferFilter, sortOrder, page, loadDetail]);
+  }, [applied, coach, lightFilter, statusFilter, transferFilter, sortOrder, page, loadDetail, syncOrderParam]);
+
+  // 改了查詢條件（含換頁、排序）就解除連結指定的鎖定，回到「選不到就換成第一筆」的一般行為。
+  // 必須宣告在下面那個 refresh 的 effect 之前：同一次提交裡 effect 依宣告順序執行，
+  // 鎖定要先解除，refresh 才不會又把它撈回來。
+  const filterKey = JSON.stringify([applied, coach, lightFilter, statusFilter, transferFilter, sortOrder, page]);
+  const filterKeyRef = useRef(filterKey);
+  useEffect(() => {
+    if (filterKeyRef.current === filterKey) return;
+    filterKeyRef.current = filterKey;
+    pinnedIdRef.current = null;
+  }, [filterKey]);
 
   useEffect(() => {
     refresh(false);
@@ -215,9 +284,15 @@ export default function LegacyLookupPage() {
     setPage(1);
   }
 
-  function handleSelectRow(id) {
+  // openEdit：點舊單號連結才展開編輯表單；單純點列只選取。
+  function handleSelectRow(id, { openEdit = false } = {}) {
+    // 使用者自己選了一筆：不再鎖定連結指定的那筆。
+    pinnedIdRef.current = null;
+    setOpenEditSignal(openEdit ? (prev) => ({ id, seq: (prev?.seq || 0) + 1 }) : null);
+    syncOrderParam(id);
     loadDetail(id, { preserveForm: false, background: false });
-    if (typeof window !== 'undefined' && window.innerWidth <= 900 && detailPanelRef.current) {
+    // 要展開表單時由 DetailPanel 負責捲到表單，這裡不先捲到面板頂端（兩段捲動會打架）。
+    if (!openEdit && typeof window !== 'undefined' && window.innerWidth <= 900 && detailPanelRef.current) {
       detailPanelRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }
@@ -509,6 +584,7 @@ export default function LegacyLookupPage() {
               onOpenSourceModal={() => setSourceModalOpen(true)}
               onOpenInvoiceReview={handleOpenInvoiceReview}
               onSelectRow={handleSelectRow}
+              orderHref={orderHref}
               onChangePage={(nextPage) => setPage(nextPage)}
               onReset={handleReset}
               onCopy={copyText}
@@ -525,6 +601,8 @@ export default function LegacyLookupPage() {
             onToggleCheck={handleToggleCheck}
             onOpenInvoiceReview={handleOpenInvoiceReview}
             onCopy={copyText}
+            onCopyOrderLink={copyOrderLink}
+            openEditSignal={openEditSignal}
             panelRef={detailPanelRef}
           />
         </div>
