@@ -3,7 +3,7 @@
  *
  * 流程（對應後端 routes/coachPortal.js）：
  *   1) 無參數 → 已登入則進 /coach；否則嘗試 30天 portal token 靜默 resume；
- *      再不行 → 顯示「使用 LINE 登入」（手機外部瀏覽器直接連到 LINE 授權網址）。
+ *      再不行 → 顯示「用 LINE 登入」按鈕（整頁導向 /api/coach-portal/auth/line）。
  *   2) ?lineLogin=existing&code=...  → A 層命中：POST /auth/exchange 換 token → /coach
  *   3) ?lineLogin=new&token=...      → A miss：顯示姓名表單 → POST /link-by-name（B 層）
  *   4) ?error=...                    → 顯示錯誤 + 重新登入
@@ -15,7 +15,6 @@ import { useToast } from '../context/ToastContext';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ReportIssueButton from '../components/ReportIssueButton';
 import { coachPortalApi, COACH_LINE_LOGIN_URL, COACH_PORTAL_TOKEN_KEY } from '../api/coachPortal';
-import { isExternalPhoneBrowser } from '../utils/lineLogin';
 
 function mapError(codeOrErr) {
   const code = typeof codeOrErr === 'string'
@@ -48,44 +47,6 @@ function mapError(codeOrErr) {
   }
 }
 
-function CoachLineLoginControl({ label, className, disableAutoLogin = false }) {
-  const directLink = isExternalPhoneBrowser(navigator.userAgent);
-  const [href, setHref] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!directLink) return;
-    let active = true;
-    coachPortalApi.authorizeUrl(disableAutoLogin).then(
-      (url) => { if (active) setHref(url); },
-      () => { if (active) setFailed(true); },
-    );
-    return () => { active = false; };
-  }, [directLink, disableAutoLogin, attempt]);
-
-  if (!directLink) {
-    return (
-      <button type="button" onClick={() => { window.location.href = COACH_LINE_LOGIN_URL; }} className={className}>
-        {label}
-      </button>
-    );
-  }
-  if (href) return <a href={href} className={`block ${className}`}>{label}</a>;
-  if (failed) {
-    return (
-      <button
-        type="button"
-        onClick={() => { setFailed(false); setAttempt((current) => current + 1); }}
-        className={className}
-      >
-        重試載入登入連結
-      </button>
-    );
-  }
-  return <LoadingSpinner label="正在準備 LINE 登入…" />;
-}
-
 export default function CoachPortalLoginPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -101,7 +62,6 @@ export default function CoachPortalLoginPage() {
   const [errMsg, setErrMsg] = useState('');
   const [errCode, setErrCode] = useState('');
   const ranRef = useRef(false);
-  const retryWithWebLogin = errCode === 'bad_state' && isExternalPhoneBrowser(navigator.userAgent);
 
   // 從各種錯誤物件 / 字串取出後端錯誤碼，供問題回報自動分類
   function codeOf(codeOrErr) {
@@ -228,10 +188,13 @@ export default function CoachPortalLoginPage() {
       {state === 'button' && (
         <div className="w-full max-w-[320px] text-center">
           <p className="mb-5 text-sm leading-6 text-gray-600">請使用您的 LINE 帳號登入教練端。</p>
-          <CoachLineLoginControl
-            label="使用 LINE 登入"
+          <button
+            type="button"
+            onClick={() => { window.location.href = COACH_LINE_LOGIN_URL; }}
             className="w-full rounded-lg bg-[#06C755] py-3 text-base font-bold text-white active:opacity-90"
-          />
+          >
+            使用 LINE 登入
+          </button>
         </div>
       )}
 
@@ -267,11 +230,13 @@ export default function CoachPortalLoginPage() {
       {state === 'error' && (
         <div className="w-full max-w-[340px] rounded-xl border border-rose-200 bg-rose-50 p-5 text-center">
           <p className="text-sm leading-6 text-rose-800">{errMsg || '登入失敗，請重新嘗試。'}</p>
-          <CoachLineLoginControl
-            label={retryWithWebLogin ? '改用網頁登入' : '重新用 LINE 登入'}
-            disableAutoLogin={retryWithWebLogin}
+          <button
+            type="button"
+            onClick={() => { window.location.href = COACH_LINE_LOGIN_URL; }}
             className="mt-4 w-full rounded-lg bg-brand-primary py-2 text-sm font-bold text-white active:bg-brand-teal"
-          />
+          >
+            重新用 LINE 登入
+          </button>
           <div className="mt-3">
             <ReportIssueButton
               audience="coach"

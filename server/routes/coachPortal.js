@@ -18,7 +18,6 @@
  * 端點：
  *   GET  /auth/line/status            { configured }
  *   GET  /auth/line                   → 302 導向 LINE 授權
- *   POST /auth/line                   { authorizeUrl }（手機直接點選）
  *   GET  /auth/line/callback          → 比對 → 302 回 /liff/coach-portal?lineLogin=...
  *   GET  /auth/line/token-info/:token { displayName, pictureUrl }（給姓名表單打招呼用）
  *   POST /auth/exchange   { code }    → { coach, token, portalToken }（A 層命中換正式 token）
@@ -42,7 +41,6 @@ const router = express.Router();
 const FRONTEND_PATH = '/liff/coach-portal';
 const OAUTH_STATE_TTL_MIN = 10; // CSRF state 有效期
 const HANDOFF_TTL_MIN = 5;      // callback 後一次性 handoff 有效期
-const OAUTH_CALLBACK_COOKIE_PATH = '/api/coach-portal/auth/line/callback';
 
 // ── 簡易 per-IP 速率限制（與 routes/auth.js 同樣 5 / 5min；單機 MVP 夠用）──
 const _attempts = new Map();
@@ -76,14 +74,13 @@ async function createState(kind, data, ttlMin) {
   );
   return token;
 }
-async function consumeState(token, kind, browserToken = '') {
+async function consumeState(token, kind) {
   if (!token) return null;
   const r = await pool.query(
     `DELETE FROM coach_oauth_states
       WHERE token = $1 AND kind = $2 AND expires_at > NOW()
-        AND COALESCE(data->>'browserToken', '') = $3
       RETURNING data`,
-    [token, kind, browserToken]
+    [token, kind]
   );
   return r.rowCount ? r.rows[0].data : null;
 }
@@ -94,19 +91,6 @@ async function peekState(token, kind) {
     [token, kind]
   );
   return r.rowCount ? r.rows[0].data : null;
-}
-
-function stateCookieName(state) {
-  return `coach_line_${state}`;
-}
-
-function stateCookieOptions() {
-  return {
-    path: OAUTH_CALLBACK_COOKIE_PATH,
-    httpOnly: true,
-    secure: oauth.publicOrigin().startsWith('https://'),
-    sameSite: 'lax',
-  };
 }
 
 // ── 載入完整 coach（含 venue_ids + multiplier alias，與 coaches.js 一致）──
@@ -174,25 +158,6 @@ router.get('/auth/line', async (req, res) => {
   }
 });
 
-// 準備同源瀏覽器的 OAuth state，讓手機能直接點 LINE 授權網址。
-router.post('/auth/line', async (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  if (!oauth.isConfigured()) return res.status(503).json({ code: 'not_configured' });
-  try {
-    const browserToken = crypto.randomBytes(24).toString('base64url');
-    const state = await createState('csrf', { browserToken }, OAUTH_STATE_TTL_MIN);
-    res.cookie(stateCookieName(state), browserToken, {
-      ...stateCookieOptions(), maxAge: OAUTH_STATE_TTL_MIN * 60_000,
-    });
-    return res.json({ authorizeUrl: oauth.buildAuthorizeUrl(state, {
-      disableAutoLogin: req.body?.disableAutoLogin === true,
-    }) });
-  } catch (err) {
-    console.error('[coach-portal/auth/line/link]', err);
-    return res.status(500).json({ code: 'server_error' });
-  }
-});
-
 // ─────────────────────────────────────────────────────────────
 // GET /auth/line/callback — LINE 導回：驗 state → 換 token → 取 profile → 三層比對
 // ─────────────────────────────────────────────────────────────
@@ -204,14 +169,9 @@ router.get('/auth/line/callback', async (req, res) => {
   }
   if (!code || !state) return frontendRedirect(res, { error: 'bad_request' });
 
-  // 直接連結須來自原瀏覽器，且所有 state 只能消耗一次。
-  const cookieName = stateCookieName(String(state));
-  const prefix = `${cookieName}=`;
-  const browserToken = (req.headers.cookie || '').split(/;\s*/)
-    .find((cookie) => cookie.startsWith(prefix))?.slice(prefix.length) || '';
-  const st = await consumeState(String(state), 'csrf', browserToken);
+  // 驗 CSRF state（一次性）
+  const st = await consumeState(String(state), 'csrf');
   if (!st) return frontendRedirect(res, { error: 'bad_state' });
-  if (st.browserToken) res.clearCookie(cookieName, stateCookieOptions());
 
   let profile;
   try {
