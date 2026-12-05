@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { usePermissions } from '../../context/PermissionContext';
 import {
   COUNTER_EDIT_FIELDS,
   RAW_FIELD_ORDER,
@@ -27,6 +29,25 @@ function CopyButton({ value, label, onCopy, className = '' }) {
   );
 }
 
+// 新系統訂單編號：有權限看「所有報名」才做成連結（點進去直接開那筆明細）；沒有就維持純文字。
+// 一般點擊同分頁，Ctrl／中鍵由 <Link> 交給瀏覽器開新分頁。
+function EnrollmentLinks({ ids, canLink }) {
+  return ids.map((id, i) => (
+    <React.Fragment key={`${id}-${i}`}>
+      {i > 0 && '、'}
+      {canLink ? (
+        <Link
+          to={`/enrollments?id=${encodeURIComponent(id)}`}
+          title="到「所有報名」開啟這筆訂單明細"
+          className="text-[#147d76] underline decoration-dotted underline-offset-2 hover:decoration-solid"
+        >
+          {id}
+        </Link>
+      ) : id}
+    </React.Fragment>
+  ));
+}
+
 function formatExpiryValue(rawVal) {
   const s = String(rawVal ?? '').trim();
   if (!s) return '—';
@@ -51,6 +72,10 @@ export default function DetailPanel({
   const [moreOpen, setMoreOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
+  // 跨頁連結要看使用者有沒有那一頁的權限：沒權限就不畫成連結（點進去只會看到「沒有權限」）。
+  const { can } = usePermissions();
+  const canLinkEnrollments = can('enrollments');
+  const canLinkParents = can('customer-parents');
 
   // 父層要求展開某一筆的編輯表單（網址 ?order= 開進來，或點舊單號連結）。
   // 要等「那一筆」的明細載入完才動作：signal 到的時候 details 可能還是上一筆。
@@ -138,6 +163,22 @@ export default function DetailPanel({
           const syncCandidates = Array.isArray(details.match?.candidates) ? details.match.candidates : [];
           const isGroupSync = !syncEnrollmentId && syncCandidates.length > 0;
           const syncOrdersText = syncEnrollmentId || syncCandidates.join('、');
+          const syncIds = syncEnrollmentId ? [String(syncEnrollmentId)] : syncCandidates.map(String);
+          // Excel 的「新系統訂單編號」格式不固定（可能是報名單號，也可能是外部單號 ABLEPOS:…），
+          // 單看長相猜不準。只有它等於比對到的報名單號時才連 —— 那是已證實的新系統 id。
+          const knownEnrollmentIds = new Set([syncEnrollmentId, ...syncCandidates].filter(Boolean).map(String));
+          const newOrderLinkable = canLinkEnrollments && Boolean(details.newOrderId)
+            && knownEnrollmentIds.has(String(details.newOrderId));
+          const newOrderIdNode = newOrderLinkable ? (
+            <Link
+              to={`/enrollments?id=${encodeURIComponent(details.newOrderId)}`}
+              title="到「所有報名」開啟這筆訂單明細"
+              className="text-[#147d76] underline decoration-dotted underline-offset-2 hover:decoration-solid"
+            >
+              {details.newOrderId}
+            </Link>
+          ) : (details.newOrderId || '—');
+          const phoneDigits = String(details.phone || '').replace(/\D/g, '');
           const issues = Array.isArray(details.issues) ? details.issues : [];
           const edits = Array.isArray(details.edits) ? details.edits : [];
           const overrides = details.overrides || {};
@@ -188,7 +229,17 @@ export default function DetailPanel({
               {/* Phone */}
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-[#475569]">電話：</span>
-                <strong className="font-mono text-[#193469]">{details.phone || '未提供電話'}</strong>
+                <strong className="font-mono text-[#193469]">
+                  {details.phone && canLinkParents && phoneDigits ? (
+                    <Link
+                      to={`/customer-parents?phone=${encodeURIComponent(phoneDigits)}`}
+                      title="到「家長 & 學員關係」查這支電話"
+                      className="text-[#147d76] underline decoration-dotted underline-offset-2 hover:decoration-solid"
+                    >
+                      {details.phone}
+                    </Link>
+                  ) : (details.phone || '未提供電話')}
+                </strong>
                 {details.phone && <CopyButton value={details.phone} label="電話" onCopy={onCopy} />}
               </div>
 
@@ -305,7 +356,7 @@ export default function DetailPanel({
                   <div className="flex items-center justify-between gap-1 sm:col-span-2">
                     <div className="min-w-0 break-all">
                       <span className="text-[#738094]">新系統訂單編號（Excel）：</span>
-                      <span className="font-mono text-[#25344a]">{details.newOrderId || '—'}</span>
+                      <span className="font-mono text-[#25344a]">{newOrderIdNode}</span>
                     </div>
                     <CopyButton value={details.newOrderId} label="新系統訂單編號" onCopy={onCopy} />
                   </div>
@@ -319,7 +370,8 @@ export default function DetailPanel({
                         {isGroupSync ? '同發票整組訂單（同步）' : '新系統訂單編號（同步）'}
                       </strong>{' '}
                       <span className="font-mono text-[#25344a]">
-                        {isGroupSync ? `${syncOrdersText}；尚無法指定單筆` : syncOrdersText}
+                        <EnrollmentLinks ids={syncIds} canLink={canLinkEnrollments} />
+                        {isGroupSync ? '；尚無法指定單筆' : ''}
                       </span>
                     </div>
                     <CopyButton value={syncOrdersText} label="新系統訂單編號（同步）" onCopy={onCopy} />
@@ -461,7 +513,8 @@ export default function DetailPanel({
                       {syncOrdersText && (
                         <div className="mt-2 flex items-center justify-between gap-2 rounded bg-white px-2.5 py-1.5 ring-1 ring-[#d6e4f0]">
                           <span className="break-all font-mono text-[11px]">
-                            {isGroupSync ? '同發票整組訂單（同步）' : '新系統訂單編號（同步）'} {syncOrdersText}
+                            {isGroupSync ? '同發票整組訂單（同步）' : '新系統訂單編號（同步）'}{' '}
+                            <EnrollmentLinks ids={syncIds} canLink={canLinkEnrollments} />
                           </span>
                           <CopyButton value={syncOrdersText} label="新系統訂單編號（同步）" onCopy={onCopy} />
                         </div>
@@ -476,7 +529,7 @@ export default function DetailPanel({
                         </div>
                         <div className="flex justify-between gap-2 py-1">
                           <span className="text-[#738094]">新系統單號</span>
-                          <span className="font-mono">{details.newOrderId || '—'}</span>
+                          <span className="font-mono">{newOrderIdNode}</span>
                         </div>
                         <div className="flex justify-between gap-2 py-1">
                           <span className="text-[#738094]">家長帳號</span>
