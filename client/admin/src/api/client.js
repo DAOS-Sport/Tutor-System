@@ -1,5 +1,6 @@
 import { humanizeApiError } from '../../../shared/userMessage.js';
 import axios from 'axios';
+import { rememberReturnTo } from '../utils/returnTo.js';
 
 // P0.1 fail-safe：只有明確 VITE_USE_MOCK === 'true' 才啟用 mock。
 // 反轉先前「未設即啟用 mock」的 fail-dangerous 預設，避免正式環境誤用假資料。
@@ -69,6 +70,9 @@ http.interceptors.response.use(
             // 在 LoginPage 顯示一次「請重新登入」toast（透過 sessionStorage 跨頁傳遞，
             // LoginPage 掛載時讀取並 pop 掉），避免使用者覺得「無預警被踢回」。
             try { sessionStorage.setItem('daos.admin.flashLogout', '1'); } catch { /* noop */ }
+            // 整頁硬導會丟掉目前網址（router state 帶不過去）：先把 app 內路徑＋search 記起來，
+            // LoginPage 登入成功後取用並清掉。
+            rememberReturnTo(window.location);
             window.location.href = '/admin/login';
           } else {
             // 已在 login 頁，flag 解除讓下次 401 仍可正常處理

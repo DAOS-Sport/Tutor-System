@@ -4,6 +4,7 @@ import { authApi } from '../api/auth';
 import { USE_MOCK } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { clearStoredReturnTo, pickReturnTo, peekStoredReturnTo, safeAppPath } from '../utils/returnTo.js';
 
 export default function LoginPage() {
   const { setUser, isAuthed } = useAuth();
@@ -12,6 +13,9 @@ export default function LoginPage() {
   const loc = useLocation();
   const [form, setForm] = useState({ username: '', password: '' });
   const [busy, setBusy] = useState(false);
+  // 登入成功後要去的地方。setUser 之後這個元件可能先以 isAuthed 重繪（走下面的 <Navigate>），
+  // 所以在 setUser 之前算好、放這裡，兩條路徑才會去同一個地方。
+  const returnToRef = useRef(null);
 
   // Task #68：interceptor 因 401 把使用者踢回登入時會 set 此 flag → 顯示一次明確提示
   // useRef sentinel 防 React.StrictMode dev 環境 effect 重複執行造成 toast 顯兩次
@@ -28,8 +32,12 @@ export default function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 已登入又進到 /login（例如另一個分頁已經登入）：一樣回原頁，並清掉暫存。
+  useEffect(() => { if (isAuthed) clearStoredReturnTo(); }, [isAuthed]);
+
   if (isAuthed) {
-    return <Navigate to={loc.state?.from || '/dashboard'} replace />;
+    const target = returnToRef.current || safeAppPath(loc.state?.from) || peekStoredReturnTo() || '/dashboard';
+    return <Navigate to={target} replace />;
   }
 
   async function onSubmit(e) {
@@ -50,10 +58,14 @@ export default function LoginPage() {
         }
         return;
       }
+      // router state 的 from 優先；沒有（例如 API 401 整頁硬導過來）就用 sessionStorage 記的那頁，
+      // 都不合法才回 /dashboard。路徑一律先過 safeAppPath 擋開放式轉址，用完清掉。
+      const target = pickReturnTo(loc.state?.from);
+      returnToRef.current = target;
+      clearStoredReturnTo();
       setUser(res);
       toast.success(`歡迎回來，${res.name}`);
-      const from = loc.state?.from || '/dashboard';
-      nav(from, { replace: true });
+      nav(target, { replace: true });
     } catch (err) {
       console.error(err);
       toast.error('登入失敗，請稍後再試');

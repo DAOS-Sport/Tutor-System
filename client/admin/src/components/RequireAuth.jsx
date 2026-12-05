@@ -8,7 +8,8 @@ export default function RequireAuth({ children, roles, action }) {
   const { allowed, can, canDo } = usePermissions();
   const loc = useLocation();
   if (!isAuthed) {
-    return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+    // 連 search 一起帶：只存 pathname 的話，/reconcile/legacy-lookup?order=… 這種連結登入後會掉參數。
+    return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   }
   // F-A06：以角色權限設定為準。roles 陣列退居「權限還沒載到」時的後備 ——
   // 這樣重新整理時不會先閃一下「沒有權限」，載到之後才依實際設定判定。
