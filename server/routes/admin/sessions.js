@@ -26,6 +26,7 @@ const { enrichSessionCoefficients } = require('../../services/sessionCoefficient
 const { mergeSessionRecords } = require('../../services/sessionRecordMerge');
 const { attachCanonicalLessons } = require('../../services/canonicalLessons');
 const { loadClassScope, numberLessons } = require('../../services/lessonSequence');
+const { DEFAULT_SPORT } = require('../../constants/sports');
 
 const router = express.Router();
 
@@ -131,7 +132,9 @@ const REAL_SESSIONS_SELECT = `
            'students',COALESCE((SELECT json_agg(json_build_object('id',st.id::text,'name',st.name))
              FROM course_period_enrollments ce JOIN students st ON st.id=ce.student_id
              WHERE ce.course_period_id=cp.id AND ce.status='active'),'[]'::json)
-         ) AS report_identity
+         ) AS report_identity,
+         -- 報名項目（游泳／羽球）；沒有報名單的課堂視為游泳。UNION 的舊示範表分支同樣補這一欄。
+         COALESCE(ae.sport, '${DEFAULT_SPORT}')::text AS sport
     FROM course_sessions cs
     JOIN course_periods cp ON cp.id = cs.course_period_id
     LEFT JOIN coaches c ON c.id = COALESCE(cs.coach_id, cp.coach_id)
@@ -169,6 +172,7 @@ function rowToSession(r) {
     coach: r.coach,
     students: r.students || [],
     course_type: r.course_type,
+    sport: r.sport || DEFAULT_SPORT,
     checkin_status: r.checkin_status,
     checkin_at: r.checkin_at || null,
     backfilled_at: r.backfilled_at || null,
@@ -213,7 +217,7 @@ function rowToCancelled(r) {
 
 /**
  * Task #55：日期範圍 + 多場館篩選版本
- *  GET /api/admin/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD&venueIds=B,C
+ *  GET /api/admin/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD&venueIds=B,C&sport=游泳|羽球（sport 選填）
  *  - 範圍最大 31 天；前端週課表視角用，條列也可呼叫
  *  - staff 角色強制 venue_id = 自己場館（忽略 client 傳入的 venueIds）
  */
@@ -261,7 +265,8 @@ router.get('/', requireAdminAuth, requireResource('sessions'), async (req, res) 
              -- 舊示範表沒有扣課／簽到明細可對，補 NULL 讓兩邊欄位數一致（UNION 的硬性要求）
              NULL::text AS deduction_reason, NULL::text AS deducted_by,
              NULL::timestamptz AS deducted_at, NULL::text AS deduction_status,
-             NULL::text AS deduction_reversal_reason, NULL::json AS checkin_details, NULL::json AS report_identity
+             NULL::text AS deduction_reversal_reason, NULL::json AS checkin_details, NULL::json AS report_identity,
+             '${DEFAULT_SPORT}'::text AS sport
         FROM admin_today_sessions ats
        WHERE ats.date >= $1::date AND ats.date <= $2::date
     ) t WHERE TRUE`;
@@ -285,7 +290,10 @@ router.get('/', requireAdminAuth, requireResource('sessions'), async (req, res) 
     const lessons = numberLessons(
       mergeSessionRecords(await attachCanonicalLessons(await enrichSessionCoefficients(source, pool), pool)),
       classScope.capacities, inRange, classScope.periodCaps).filter(inRange);
+    // 項目篩選（?sport=）：等堂次編好、併堂完才篩，這樣篩出來的堂號與整體查詢一致。
+    const sportFilter = String(req.query.sport || '').trim();
     res.json(lessons.map(rowToSession)
+      .filter((lesson) => !sportFilter || lesson.sport === sportFilter)
       .sort((a,b) => b.date.localeCompare(a.date) || String(b.start).localeCompare(String(a.start)) || String(a.id).localeCompare(String(b.id))));
   } catch (err) {
     console.error('[admin/sessions]', err);
@@ -364,7 +372,8 @@ router.get('/today', requireAdminAuth, requireResource('dashboard'), async (req,
              -- 舊示範表沒有扣課／簽到明細可對，補 NULL 讓兩邊欄位數一致（UNION 的硬性要求）
              NULL::text AS deduction_reason, NULL::text AS deducted_by,
              NULL::timestamptz AS deducted_at, NULL::text AS deduction_status,
-             NULL::text AS deduction_reversal_reason, NULL::json AS checkin_details, NULL::json AS report_identity
+             NULL::text AS deduction_reversal_reason, NULL::json AS checkin_details, NULL::json AS report_identity,
+             '${DEFAULT_SPORT}'::text AS sport
         FROM admin_today_sessions ats
        WHERE ats.date = (NOW() AT TIME ZONE 'Asia/Taipei')::date
     ) t WHERE TRUE`;

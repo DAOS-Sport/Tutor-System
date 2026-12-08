@@ -1,6 +1,7 @@
 import { buildSessionSummary, hasSessionCheckin, sessionPivotCategory } from './sessionExportSummary.mjs';
 import { addSessionPivot } from './sessionPivotXlsx.mjs';
 import { SESSION_HEADERS } from './sessionReportRows.mjs';
+import { sportOf } from '../constants/sports.mjs';
 
 const PIVOT_SHEET = '總堂數表';
 
@@ -41,13 +42,14 @@ export function buildSessionXlsxReport(XLSX, {
   const pivotColumns = summary.columns.map((column) => column.label);
   // One coach row can contain different purchased tiers. The tier is its own
   // numeric field; coach names never include the purchased percentage.
-  const pivotHeaders = [...headers, '修課係數', '場館×係數分類', '教練彙總鍵'];
+  // 「項目」（游泳／羽球）是可見的附加欄，緊接在「修課係數」之後；SESSION_HEADERS 明細欄位與順序不動。
+  const pivotHeaders = [...headers, '修課係數', '項目', '場館×係數分類', '教練彙總鍵'];
   const pivotRecords = signedEntries.map(({ session, detail: inputRow }) => {
     const detail = [...inputRow];
     const multiplier = Number(session.coach_pricing_multiplier);
     const coach = String(session.coach || '未指定教練');
     detail[headers.indexOf('教練')] = coach;
-    return [...detail, multiplier, sessionPivotCategory(session, venueName, venues, coefficientCategories), coach];
+    return [...detail, multiplier, sportOf(session), sessionPivotCategory(session, venueName, venues, coefficientCategories), coach];
   });
 
   const workbook = XLSX.utils.book_new();
@@ -60,7 +62,7 @@ export function buildSessionXlsxReport(XLSX, {
   detailSheet['!cols'][headers.indexOf('學員')] = { wch: 28 };
   detailSheet['!cols'][headers.indexOf('簽到時間')] = { wch: 28 };
   detailSheet['!cols'][headers.indexOf('備註')] = { wch: 80 };
-  detailSheet['!cols'].push({ wch: 18 }, { hidden: true }, { hidden: true });
+  detailSheet['!cols'].push({ wch: 18 }, { wch: 10 }, { hidden: true }, { hidden: true });
   signedSessions.forEach((session, index) => {
     const date = detailSheet[`${excelColumn(headers.indexOf('日期'))}${index + 2}`];
     if (date) { date.t = 's'; date.z = '@'; }
