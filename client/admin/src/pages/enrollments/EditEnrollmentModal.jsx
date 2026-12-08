@@ -3,6 +3,7 @@ import { enrollmentsApi } from '../../api/enrollments';
 import { venuesApi } from '../../api/venues';
 import { staffApi } from '../../api/staff';
 import { useToast } from '../../context/ToastContext';
+import { SPORTS, sportOf } from '../../constants/sports.mjs';
 
 const COURSE_TYPES = [
   { value: 1, label: '1 對 1 個別班' },
@@ -65,6 +66,7 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
   const [venueId, setVenueId]               = useState(enrollment.venue_id || '');
   const [coachId, setCoachId]               = useState(enrollment.coach_id || '');
   const [courseType, setCourseType]         = useState(enrollment.course_type || 1);
+  const [sport, setSport]                   = useState(sportOf(enrollment));
   const [originalPrice, setOriginalPrice]   = useState(enrollment.original_price ?? '');
   const [finalPrice, setFinalPrice]         = useState(enrollment.final_price ?? '');
   const [transferLast5, setTransferLast5]   = useState(enrollment.transfer_last_5 || '');
@@ -163,6 +165,8 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
         venue_id:             venueId,
         coach_id:             coachId,
         course_type:          Number(courseType),
+        // 項目沒改就不送，讓後端保留資料庫現值（也不會多寫一筆項目稽核）。
+        ...(sport !== sportOf(enrollment) ? { sport } : {}),
         ...updatedPrices,
         transfer_last_5:      transferLast5.trim(),
         extra_parent_phones:  extraPhoneList,
@@ -264,6 +268,14 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
                   {COURSE_TYPES.map((t) => (
                     <option key={t.value} value={t.value}>{t.label}</option>
                   ))}
+                </Select>
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="項目" hint="核算教練費時用來分開對照游泳與羽球">
+                <Select value={sport} onChange={setSport}>
+                  {SPORTS.map((name) => <option key={name} value={name}>{name}</option>)}
                 </Select>
               </Field>
             </div>

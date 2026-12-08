@@ -15,6 +15,7 @@ const { randomUUID } = require('crypto');
 const { pool } = require('../../models/db');
 const { adminActorName } = require('../../services/studentAudit');
 const { getCourseConfig, CourseConfigError } = require('../../services/courseConfig');
+const { DEFAULT_SPORT, isSport } = require('../../constants/sports');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定，不再寫死角色清單。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
@@ -146,6 +147,7 @@ function shapeEnrollmentRow(row, { lineDisplayName = '', lineProfileState = 'NOT
     coach_id: row.coach_id || null,
     venue_id: row.venue_id,
     course_type: row.course_type,
+    sport: row.sport || DEFAULT_SPORT,
     original_price: Number(row.original_price),
     final_price: Number(row.final_price),
     transfer_last_5: row.transfer_last_5,
@@ -262,6 +264,9 @@ router.post('/', requireAdminAuth, requireAnyResource('manual-enroll', 'enrollme
   if (!Number.isInteger(courseType) || courseType < 1) return res.status(400).json({ error: '請選擇課程組別', code: 'COURSE_TYPE_INVALID' });
   if (!students.length) return res.status(400).json({ error: '請填寫至少一位學員', code: 'STUDENT_REQUIRED' });
   if (!Number.isInteger(totalSessions) || totalSessions < 1) return res.status(400).json({ error: '請填寫有效的總堂數', code: 'SESSIONS_INVALID' });
+  // 項目（游泳／羽球）：專案擁有者 2026-12-08 同意手動建檔只加這個欄位。沒帶就是游泳；不在清單內回 400。
+  const sport = b.sport === undefined || b.sport === null || b.sport === '' ? DEFAULT_SPORT : b.sport;
+  if (!isSport(sport)) return res.status(400).json({ error: '項目只能是「游泳」或「羽球」', code: 'SPORT_INVALID' });
 
   // 場館權限（manager/staff 只能建自己館；admin 全部）。
   if (!isVenueInScope(req, venueId)) return res.status(403).json({ error: '無此館別的建檔權限', code: 'VENUE_OUT_OF_SCOPE' });
@@ -532,15 +537,15 @@ router.post('/', requireAdminAuth, requireAnyResource('manual-enroll', 'enrollme
             total_sessions, used_sessions, period_count, period_number, enrollment_batch_id,
              checkout_id, payment_method, payer, class_name, allowance_amount, tax_id, level_note,
              unit_price, work_type, full_sessions, carrier, sync_source, created_by, order_kind,
-             purchased_pricing_multiplier)
+             purchased_pricing_multiplier, sport)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending_payment',$12,
-                  $13,0,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'replit',$27,$28,$29)`,
+                  $13,0,1,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,'replit',$27,$28,$29,$30)`,
         [
           eid, parentName, parentPhone, students, coachName, coachId, venueId, courseType,
           po, pf, last5 || null, submittedAt,
           periodSessions, i + 1, batchId, checkout.checkoutId,
           paymentMethod, payer, className, pa, taxId, levelNote,
-          unitPrice, workType, fullSessions, carrier, createdBy, orderKind, purchasedMultiplier,
+          unitPrice, workType, fullSessions, carrier, createdBy, orderKind, purchasedMultiplier, sport,
         ]
       );
       await client.query(
@@ -590,6 +595,8 @@ router.get('/', requireAdminAuth, requireAnyResource('enrollments', 'refund', 'r
     // 手動建檔的「建檔記錄」：createdBy=me 只列登入帳號自己建的單（2026-11-03）。
     if (!pushCreatedByMe(req, args, where)) return res.status(403).json({ error: '無法確認登入帳號', code: 'ACTOR_REQUIRED' });
     if (status) { args.push(status); where.push(`ae.status = $${args.length}`); }
+    // 項目（?sport=游泳｜羽球）：不帶就是全部。
+    if (req.query.sport) { args.push(String(req.query.sport)); where.push(`ae.sport = $${args.length}`); }
     if (scope) {
       args.push(scope);
       where.push(`ae.venue_id = ANY($${args.length}::text[])`);
@@ -723,7 +730,7 @@ router.get('/:id', requireAdminAuth, requireAnyResource('enrollments', 'refund',
  * PATCH /api/admin/enrollments/:id  — 後台編輯報名基本資料
  * 可編輯欄位：parent_name, parent_phone, students[], coach, course_type,
  *             original_price, final_price, transfer_last_5,
- *             extra_parent_phones[], notes
+ *             extra_parent_phones[], notes, sport（游泳／羽球，改了會寫一筆 change_sport 稽核）
  * 不可在 cancelled / refunded 狀態下修改（業務資料已結案）。
  */
 router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (req, res) => {
@@ -822,6 +829,17 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
       return res.status(400).json({ error: '變更場館時必須同時指定該場館的教練（coach_id）' });
     }
 
+    // 項目：未傳＝不動；傳了必須在清單內。
+    const oldSport = row.sport || DEFAULT_SPORT;
+    let sport = oldSport;
+    if (body.sport !== undefined) {
+      if (!isSport(body.sport)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: '項目只能是「游泳」或「羽球」', code: 'SPORT_INVALID' });
+      }
+      sport = body.sport;
+    }
+
     await client.query(
       `UPDATE admin_enrollments SET
          parent_name        = $2,
@@ -836,10 +854,11 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
          transfer_last_5    = $11,
          extra_parent_phones = $12,
          notes              = $13,
+         sport              = $14,
          updated_at         = NOW()
        WHERE id = $1`,
       [id, parentName, parentPhone, students, coachName, coachId, venueId, courseType,
-       originalPrice, finalPrice, transferLast5, extraPhones, notes]
+       originalPrice, finalPrice, transferLast5, extraPhones, notes, sport]
     );
 
     const by = req.adminUser?.name || req.adminUser?.username || 'unknown';
@@ -954,6 +973,12 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
       await client.query(
         `INSERT INTO admin_enrollment_audit_logs (enrollment_id, action, by_user) VALUES ($1, $2, $3)`,
         [id, '後台編輯報名資料', by]
+      );
+    }
+    if (sport !== oldSport) {
+      await client.query(
+        `INSERT INTO admin_enrollment_audit_logs (enrollment_id, action, by_user, reason) VALUES ($1, $2, $3, $4)`,
+        [id, 'change_sport', by, `項目 ${oldSport} → ${sport}`]
       );
     }
 

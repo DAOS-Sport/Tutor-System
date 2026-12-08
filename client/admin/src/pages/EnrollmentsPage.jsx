@@ -18,6 +18,7 @@ import { useToast } from '../context/ToastContext';
 import ExportMenu from '../components/ExportMenu';
 import EditEnrollmentModal from './enrollments/EditEnrollmentModal';
 import ImageLightbox from '../components/ImageLightbox';
+import { SPORTS, SPORT_BADMINTON, sportOf } from '../constants/sports.mjs';
 
 const STATUS_OPTIONS = [
   { value: '',                 label: '全部狀態' },
@@ -35,6 +36,9 @@ const EDITABLE_STATUSES = ['pending_payment', 'confirmed', 'active'];
 const LEGACY_NOTE_RE = /單據序號|舊單/;
 const isLegacyOrigin = (e) => isLegacyImportOrder(e) || LEGACY_NOTE_RE.test(String(e?.notes || ''));
 
+// 操作紀錄的顯示文字：change_sport 是機器用的動作代碼，畫面上改顯示成「變更項目：游泳 → 羽球」。
+const auditActionLabel = (a) => (a.action === 'change_sport' ? `變更${a.reason || '項目'}` : a.action);
+
 export default function EnrollmentsPage() {
   const { isStaff, isAdmin, isManager } = useAuth();
   const { can } = usePermissions();
@@ -44,7 +48,7 @@ export default function EnrollmentsPage() {
   const initialIdRef = useRef((searchParams.get('id') || '').trim());
   const setSearchParamsRef = useRef(setSearchParams);
   setSearchParamsRef.current = setSearchParams;
-  const [filters, setFilters] = useState({ status: '', search: '' });
+  const [filters, setFilters] = useState({ status: '', search: '', sport: '' });
   const [venues, setVenues] = useState([]);
   const [detail, setDetail] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -158,7 +162,14 @@ export default function EnrollmentsPage() {
     { key: 'parent', label: '家長', render: (r) => <div className="text-sm"><div className="font-medium">{r.parent_name}</div><div className="text-xs text-gray-500">{r.parent_phone}</div></div> },
     { key: 'students', label: '學員', render: (r) => r.students.join('、') },
     { key: 'coach', label: '教練 / 場館', render: (r) => <div><div>{r.coach}</div><div className="text-xs text-gray-500">{venueMap[r.venue_id] || r.venue_id}</div></div> },
-    { key: 'course_type', label: '組別', render: (r) => <StatusBadge tone="teal">{courseTypeLabel(r.course_type)}</StatusBadge> },
+    { key: 'course_type', label: '組別', render: (r) => (
+      <span className="inline-flex items-center gap-1">
+        <StatusBadge tone="teal">{courseTypeLabel(r.course_type)}</StatusBadge>
+        {sportOf(r) === SPORT_BADMINTON && (
+          <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">{SPORT_BADMINTON}</span>
+        )}
+      </span>
+    ) },
     { key: 'final_price', label: '金額', className: 'text-right', render: (r) => <span className="font-mono">{formatTWD(r.final_price)}</span> },
     { key: 'status', label: '狀態', render: (r) => <StatusBadge tone={paymentStatusTone(r.status)}>{paymentStatusLabel(r.status)}</StatusBadge> },
   ];
@@ -198,7 +209,7 @@ export default function EnrollmentsPage() {
       <FilterBar
         className="mb-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm"
         rowClassName="md:flex md:flex-wrap md:items-center"
-        activeCount={[filters.status, filters.search].filter(Boolean).length}
+        activeCount={[filters.status, filters.search, filters.sport].filter(Boolean).length}
       >
         <select
           value={filters.status}
@@ -206,6 +217,15 @@ export default function EnrollmentsPage() {
           className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm md:w-auto"
         >
           {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <select
+          value={filters.sport}
+          onChange={(e) => setFilters({ ...filters, sport: e.target.value })}
+          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm md:w-auto"
+          aria-label="項目"
+        >
+          <option value="">全部項目</option>
+          {SPORTS.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
         {/* flex-1 與 min-w-[240px] 都要押在 md: —— flex-1 會把 flex-basis 設成 0%，
             在手機那一格會蓋掉 w-full；min-w-[240px] 則是 375px 上折行的元兇之一。 */}
@@ -288,6 +308,7 @@ export default function EnrollmentsPage() {
                 <div><dt className="text-gray-500">教練</dt><dd>{detail.coach}</dd></div>
                 <div><dt className="text-gray-500">場館</dt><dd>{venueMap[detail.venue_id] || detail.venue_id}</dd></div>
                 <div><dt className="text-gray-500">組別</dt><dd>{courseTypeLabel(detail.course_type)}</dd></div>
+                <div><dt className="text-gray-500">項目</dt><dd>{sportOf(detail)}</dd></div>
                 <div><dt className="text-gray-500">轉帳末 5</dt><dd className="font-mono">{detail.transfer_last_5}</dd></div>
                 <div><dt className="text-gray-500">原價 / 應收</dt><dd>{formatTWD(detail.original_price)} → <b>{formatTWD(detail.final_price)}</b></dd></div>
                 {detail.total_sessions != null && (
@@ -378,7 +399,7 @@ export default function EnrollmentsPage() {
                   {(detail.audit_logs || []).map((a, i) => (
                     <li key={i} className="flex gap-3">
                       <span className="w-36 shrink-0 font-mono text-gray-400">{formatTWDateTimeSeconds(a.at)}</span>
-                      <span className="flex-1">{a.action}</span>
+                      <span className="flex-1">{auditActionLabel(a)}</span>
                       <span className="text-gray-500">— {a.by}</span>
                     </li>
                   ))}
