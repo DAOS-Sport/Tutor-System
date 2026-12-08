@@ -18,6 +18,7 @@ import { exportSessionsXlsx } from '../utils/csvExport';
 import { normalizeSessionDateRange, sessionEndBounds } from '../utils/sessionDateRange.mjs';
 import { venueColor } from '../utils/venueColors.mjs';
 import { filterSessions, dateVariants } from '../utils/sessionSearch.mjs';
+import { SPORTS } from '../constants/sports.mjs';
 
 const CHECKIN_TONE = { checked_in: 'green', not_yet: 'gray', absent: 'error' };
 const QUICK_VENUES = { B: '新北', K: '三重', L: '三民', C: '松山' };
@@ -48,8 +49,11 @@ export default function SessionsPage() {
   // 2026-09-01 需求：場館改單選。null = 全部場館（後端 scope 仍會限制 staff 的範圍）。
   const [draftVenue, setDraftVenue] = useState(() => (!isAdmin && myVenueIds.length === 1 ? myVenueIds[0] : null));
   const [appliedVenue, setAppliedVenue] = useState(() => (!isAdmin && myVenueIds.length === 1 ? myVenueIds[0] : null));
+  // 報名項目（游泳／羽球）：null = 全部項目。與場館一樣先調 draft、按「查詢」才套用。
+  const [draftSport, setDraftSport] = useState(null);
+  const [appliedSport, setAppliedSport] = useState(null);
   const [queryVersion, setQueryVersion] = useState(0);
-  const dirty = draft.from !== (applied.selectedFrom || applied.from) || draft.to !== (applied.selectedTo || applied.to) || draftVenue !== appliedVenue;
+  const dirty = draft.from !== (applied.selectedFrom || applied.from) || draft.to !== (applied.selectedTo || applied.to) || draftVenue !== appliedVenue || draftSport !== appliedSport;
   const endBounds = sessionEndBounds(draft.from);
   const [list, setList] = useState(null);
   const [venues, setVenues] = useState([]);
@@ -77,7 +81,7 @@ export default function SessionsPage() {
     // 選了一館則在自己場館範圍內縮小（後端會與 scope 取交集，越權 id 自動濾掉）。
     try {
       const [data, vs] = await Promise.all([
-        sessionsApi.range({ from: applied.selectedFrom || applied.from, to: applied.selectedTo || applied.to, venueIds: appliedVenue ? [appliedVenue] : [] }),
+        sessionsApi.range({ from: applied.selectedFrom || applied.from, to: applied.selectedTo || applied.to, venueIds: appliedVenue ? [appliedVenue] : [], sport: appliedSport }),
         venuesApi.list({ activeOnly: true }),
       ]);
       if (request !== requestId.current) return;
@@ -104,7 +108,7 @@ export default function SessionsPage() {
   useEffect(() => {
     load();
     return () => { requestId.current += 1; };
-  }, [applied.from, applied.to, appliedVenue, isAdmin, queryVersion]);
+  }, [applied.from, applied.to, appliedVenue, appliedSport, isAdmin, queryVersion]);
 
   const venueName = (id) => venues.find((v) => v.id === id)?.name || id;
   // 快速搜尋看得到的欄位：日期（多種寫法）、時段、簽到時間、教練、組別、學員、場館、簽到狀態、
@@ -161,6 +165,7 @@ export default function SessionsPage() {
     if (typeof document !== 'undefined' && document.activeElement?.blur) document.activeElement.blur();
     setApplied(range);
     setAppliedVenue(draftVenue);
+    setAppliedSport(draftSport);
     // 原生 React key 重建篩選區：收起手機篩選、日期面板，並讓相同條件也能重查。
     setQueryVersion((n) => n + 1);
   }
@@ -357,7 +362,7 @@ export default function SessionsPage() {
           304 / 189 / 346，看起來像被啃過一口。起訖日那組是 flex-1 撐滿、
           場館那顆是 min-w-[160px] 內容寬、右邊的統計文字又被 ml-auto 推到最右。
           收編後手機是收合的單欄滿版（左右各切齊一條線），桌機不變。 */}
-      <FilterBar key={queryVersion} activeCount={appliedVenue ? 1 : 0}>
+      <FilterBar key={queryVersion} activeCount={(appliedVenue ? 1 : 0) + (appliedSport ? 1 : 0)}>
         <div className="w-full md:w-auto">
           <label className="mb-1 block text-xs font-medium text-gray-600">
             起訖日<span className="ml-1 font-normal text-gray-400">（最長三個月）</span>
@@ -381,6 +386,26 @@ export default function SessionsPage() {
               type="button" onClick={jumpToday} title="起訖日設為當日，按查詢套用"
               className="min-h-[44px] shrink-0 rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:border-brand-teal hover:text-brand-teal md:min-h-0 md:py-1.5"
             >{role === 'lifeguard' ? '當日' : '當'}</button>
+          </div>
+        </div>
+
+        {/* 報名項目（游泳／羽球）：核算教練費時兩個項目要分開看，單選、預設全部項目。 */}
+        <div className="w-full md:w-auto">
+          <label className="mb-1 block text-xs font-medium text-gray-600">項目</label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[{ id: null, name: '全部項目' }, ...SPORTS.map((name) => ({ id: name, name }))].map((v) => {
+              const on = draftSport === v.id;
+              return (
+                <button
+                  key={v.id || '__all__'} type="button"
+                  onClick={() => setDraftSport(v.id)}
+                  aria-pressed={on}
+                  className={`min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap rounded-md border px-2 text-sm font-medium md:h-9 md:min-h-0 ${
+                    on ? 'border-brand-primary bg-brand-primary text-white'
+                       : 'border-gray-300 bg-white text-gray-700 hover:border-brand-teal hover:text-brand-teal'}`}
+                >{v.name}</button>
+              );
+            })}
           </div>
         </div>
 

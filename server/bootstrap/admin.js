@@ -11,6 +11,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const { pool } = require('../models/db');
 const { addCalendarDays, taipeiToday } = require('../utils/dateTime');
+const { SPORTS, DEFAULT_SPORT } = require('../constants/sports');
 
 const MIGRATION_FILE = path.join(__dirname, '..', '..', 'db', 'migrations', '002_admin_tables.sql');
 
@@ -289,6 +290,18 @@ async function ensureSchema() {
   await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS student_ids UUID[]`);
   // F-R01：保存實際下單時使用的教練定價係數；舊單不猜值，維持 NULL。
   await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS purchased_pricing_multiplier NUMERIC(5,2)`);
+  // 報名項目（游泳／羽球）：F-R01 匯出要把兩個項目分開對照，教練費由核算人員在系統外算。
+  // 放在報名單、不放教練身上（同一位教練可能兩個項目都教）；舊單與沒帶項目的新單一律是游泳。
+  await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS sport TEXT NOT NULL DEFAULT '${DEFAULT_SPORT}'`);
+  await pool.query(`
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                      WHERE conname = 'admin_enrollments_sport_check'
+                        AND conrelid = 'admin_enrollments'::regclass) THEN
+        ALTER TABLE admin_enrollments ADD CONSTRAINT admin_enrollments_sport_check
+          CHECK (sport IN (${SPORTS.map((s) => `'${s}'`).join(', ')}));
+      END IF;
+    END $$`);
 
   // Task #53：admin_users 增加 is_active + 覆寫旗標（停用 admin login）
   await pool.query(`ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE`);

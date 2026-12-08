@@ -1,0 +1,25 @@
+{
+  "_說明": "F-R01 匯出測試用的虛構資料（教練、學員、單號皆為虛構）。swim 是只有游泳的一組；badminton 是另外加進去的羽球堂。",
+  "venues": [
+    { "id": "B", "name": "新北高中", "is_active": true },
+    { "id": "K", "name": "三重商工", "is_active": true },
+    { "id": "L", "name": "三民高中", "is_active": true },
+    { "id": "Z", "name": "停用場館", "is_active": false }
+  ],
+  "coefficientCategories": [1, 1.2, 1.5],
+  "swim": [
+    { "id": "s1", "date": "2026-11-02", "start": "16:00", "end": "17:00", "venue_id": "B", "coach": "測試教練甲", "students": ["測試學員一"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": "2026-11-02T08:03:00.000Z", "transaction_no": "T-0001", "lesson_no": "T-0001-1-1" },
+    { "id": "s2", "date": "2026-11-03", "start": "16:00", "end": "17:00", "venue_id": "B", "coach": "測試教練甲", "students": ["測試學員二"], "course_type": 1, "coach_pricing_multiplier": 1.2, "checkin_at": "2026-11-03T08:01:00.000Z", "transaction_no": "T-0002", "lesson_no": "T-0002-1-1" },
+    { "id": "s3", "date": "2026-11-03", "start": "17:00", "end": "18:00", "venue_id": "K", "coach": "測試教練乙", "students": ["測試學員三"], "course_type": 2, "coach_pricing_multiplier": 1, "checkin_at": "2026-11-03T09:02:00.000Z", "transaction_no": "T-0003", "lesson_no": "T-0003-1-1" },
+    { "id": "s4", "date": "2026-11-04", "start": "16:00", "end": "17:00", "venue_id": "B", "coach": "測試教練乙", "students": ["測試學員四"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": "2026-11-04T08:00:00.000Z", "transaction_no": "T-0004", "lesson_no": "T-0004-1-1" },
+    { "id": "s5", "date": "2026-11-05", "start": "18:00", "end": "19:00", "venue_id": "L", "coach": "測試教練甲", "students": ["測試學員五"], "course_type": 1, "coach_pricing_multiplier": 1.5, "checkin_at": "2026-11-05T10:05:00.000Z", "transaction_no": "T-0005", "lesson_no": "T-0005-1-1" },
+    { "id": "s6", "date": "2026-11-06", "start": "16:00", "end": "17:00", "venue_id": "B", "coach": "測試教練甲", "students": ["測試學員六"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": null, "transaction_no": "T-0006", "lesson_no": null },
+    { "id": "s7", "date": "2026-11-07", "start": "17:00", "end": "18:00", "venue_id": "K", "coach": "測試教練乙", "students": ["測試學員七", "測試學員八"], "course_type": 2, "coach_pricing_multiplier": 1.2, "checkin_at": "2026-11-07T09:10:00.000Z", "transaction_no": "T-0007", "lesson_no": "T-0007-1-1" }
+  ],
+  "badminton": [
+    { "id": "b1", "date": "2026-11-08", "start": "10:00", "end": "11:00", "venue_id": "B", "coach": "測試教練甲", "students": ["測試學員九"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": "2026-11-08T02:00:00.000Z", "transaction_no": "T-0101", "lesson_no": "T-0101-1-1", "sport": "羽球" },
+    { "id": "b2", "date": "2026-11-09", "start": "10:00", "end": "11:00", "venue_id": "B", "coach": "測試教練甲", "students": ["測試學員九"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": "2026-11-09T02:01:00.000Z", "transaction_no": "T-0101", "lesson_no": "T-0101-1-2", "sport": "羽球" },
+    { "id": "b3", "date": "2026-11-10", "start": "10:00", "end": "11:00", "venue_id": "K", "coach": "測試教練丙", "students": ["測試學員十"], "course_type": 1, "coach_pricing_multiplier": 1.2, "checkin_at": "2026-11-10T02:02:00.000Z", "transaction_no": "T-0102", "lesson_no": "T-0102-1-1", "sport": "羽球" },
+    { "id": "b4", "date": "2026-11-11", "start": "10:00", "end": "11:00", "venue_id": "L", "coach": "測試教練乙", "students": ["測試學員十"], "course_type": 1, "coach_pricing_multiplier": 1, "checkin_at": null, "transaction_no": "T-0103", "lesson_no": null, "sport": "羽球" }
+  ]
+}

@@ -11,6 +11,7 @@ import { courseTypesApi } from '../api/courseTypes';
 import { hasCoursePricing, hasCoursePeriodBounds, isCoursePeriodCount, resolveCurrentUnitPrice, resolveTrialUnitPrice } from '../../../shared/coursePricing';
 import { openVenues } from '../utils/venueSelection.mjs';
 import ManualEnrollRecords from '../components/ManualEnrollRecords';
+import { SPORTS, DEFAULT_SPORT, defaultSportForCoach } from '../constants/sports.mjs';
 
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 
@@ -167,6 +168,8 @@ export default function ManualEnrollPage() {
   const [coaches, setCoaches] = useState([]);
   const [coachId, setCoachId] = useState('');
   const [coachesLoading, setCoachesLoading] = useState(false);
+  // 報名項目（游泳／羽球）：選教練後依教學項目預選，櫃台可改。
+  const [sport, setSport] = useState(DEFAULT_SPORT);
 
   // 課程需求（課程需求管理 /admin/course-types = course_type_configs，每期價格唯一來源）
   const [courseTypes, setCourseTypes] = useState([]);
@@ -426,6 +429,7 @@ export default function ManualEnrollPage() {
   function resetCourseForm() {
     setF(FRESH);
     setCoachId('');
+    setSport(DEFAULT_SPORT);
     createRequestIdRef.current = null;
     courseTypeTouchedRef.current = false;
     lastAutoMatchedCountRef.current = null;
@@ -459,6 +463,7 @@ export default function ManualEnrollPage() {
         parent_name: parent.name, parent_phone: parent.phone, students: studentNames,
         venue_id: venueId, coach: coachName || '（待指派）', coach_id: coachId || null,
         course_type: Number(f.courseType), total_sessions: lessons,
+        sport,
         order_kind: f.orderKind,
         purchase_multiplier: purchaseMultiplier,
         purchase_period_count: numPeriods,
@@ -596,7 +601,7 @@ export default function ManualEnrollPage() {
                         emptyText="查無符合的教練"
                         hintText="輸入姓名以搜尋本館教練…"
                         onSearch={(q) => coaches.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()))}
-                        onPick={(c) => { setCoachId(c.id); applyPriceForCoach(c.id); }}
+                        onPick={(c) => { setCoachId(c.id); setSport(defaultSportForCoach(c.teaching_items)); applyPriceForCoach(c.id); }}
                         renderOption={(c) => (
                           <div className="flex items-center gap-2"><span className="text-sm font-extrabold text-slate-800">{c.name}{c.is_senior ? ' ⭐' : ''}</span><span className="text-xs text-slate-500">{coachOriginalMultiplier(c.id) === null ? '修課係數待核對' : `修課係數 ${coachMultiplier(c.id).toFixed(2)}（${Math.round(coachMultiplier(c.id) * 100)}%）`}</span></div>
                         )}
@@ -611,6 +616,13 @@ export default function ManualEnrollPage() {
                       </Sel>
                       <p className="mt-1.5 text-[11px] text-slate-500">{isTrial ? '試上價依本單係數計算；未設定試上明價時，依需求頁每期價與堂數推算。' : '按本單保存，教練日後調價不會更動本單。'}</p>
                     </div>}
+                  </div>
+                  <div>
+                    <Label>項目 *</Label>
+                    <Sel value={sport} onChange={setSport}>
+                      {SPORTS.map((name) => <option key={name} value={name}>{name}</option>)}
+                    </Sel>
+                    <p className="mt-1.5 text-[11px] font-semibold text-slate-500">選教練後依教學項目預選，可自行修改</p>
                   </div>
                   <div>
                     <Label>訂單類型 *</Label>

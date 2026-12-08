@@ -1,5 +1,7 @@
 // Summary source for the FR01 Excel export. A class counts once when checkin_at is present.
 // Classification never infers a missing historical coefficient from the coach's current value.
+import { SPORTS, DEFAULT_SPORT, sportOf } from '../constants/sports.mjs';
+
 function normalizeMultiplier(value) {
   if (value === null || value === undefined || value === '') return null;
   const number = Number(value);
@@ -20,6 +22,12 @@ function classificationError(issues) {
 
 function venueLabel(venue) {
   return String(venue?.name || venue?.label || venue?.id || '').trim();
+}
+
+// 總堂數表欄名與樞紐分類共用同一個名字：游泳維持「場館＋係數」（例如 新北高中1.00，一字不變），
+// 其他項目把項目名插在場館與係數之間（例如 新北高中羽球1.00）。兩處必須逐字相同，樞紐才對得上欄。
+function categoryName(venueName, sport, multiplierText) {
+  return `${venueName}${sport === DEFAULT_SPORT ? '' : sport}${multiplierText}`;
 }
 
 // Owner-specified column order (2026-10-13): 新北高中 → 三重商工 → 三民高中, keyed by
@@ -61,13 +69,15 @@ export function buildSessionSummary(sessions, venueName, { venues, coefficientCa
       || a.name.localeCompare(b.name, 'zh-Hant') || a.id.localeCompare(b.id));
   const venueById = new Map(activeVenues.map((venue) => [venue.id, venue]));
   // Columns grow coefficient-first (1.00 → 1.20 → 1.50); venues keep the owner's order inside each coefficient.
-  const columns = multipliers.flatMap((multiplier) => activeVenues.map((venue) => ({
+  // 項目（SPORTS 的順序）在最外層：游泳各欄照舊在前，羽球各欄接在後面。
+  const columns = SPORTS.flatMap((sport) => multipliers.flatMap((multiplier) => activeVenues.map((venue) => ({
+    sport,
     venueId: venue.id,
     multiplier,
     band: formatMultiplier(multiplier),
-    label: `${String(venueName?.(venue.id) || venue.name)}${formatMultiplier(multiplier)}`,
-  })));
-  const columnByKey = new Map(columns.map((column, index) => [`${column.venueId}:${column.multiplier}`, index]));
+    label: categoryName(String(venueName?.(venue.id) || venue.name), sport, formatMultiplier(multiplier)),
+  }))));
+  const columnByKey = new Map(columns.map((column, index) => [`${column.sport}:${column.venueId}:${column.multiplier}`, index]));
   const coaches = new Map();
   const unknown = [];
   let attendedCount = 0;
@@ -100,7 +110,7 @@ export function buildSessionSummary(sessions, venueName, { venues, coefficientCa
     if (reason) {
       continue;
     }
-    const index = columnByKey.get(`${venueId}:${multiplier}`);
+    const index = columnByKey.get(`${sportOf(row)}:${venueId}:${multiplier}`);
     values.cells[index] += 1;
   }
 
@@ -131,5 +141,5 @@ export function sessionPivotCategory(row, venueName, venueOptions, coefficientCa
     throw classificationError([{ sessionId: String(row?.id ?? ''), venueId, reason: row?.coefficient_classification_reason || 'COEFFICIENT_OR_VENUE_UNRESOLVED' }]);
   }
   const name = String(venueName?.(venueId) || venueLabel(activeVenue) || venueId);
-  return `${name}${formatMultiplier(multiplier)}`;
+  return categoryName(name, sportOf(row), formatMultiplier(multiplier));
 }

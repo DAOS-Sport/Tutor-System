@@ -73,6 +73,8 @@ const UNIT = [
   'tests/coach_checkin_badge_style_test.js',
   'tests/coach_checkin_removed_test.js',
   'tests/manual_enroll_frozen_test.js',
+  // 報名單加項目（游泳／羽球）：匯出欄位與樞紐分欄的鎖定測試（沒有羽球時與加項目之前逐欄一致）。
+  'tests/enrollment_sport_test.js',
   // Issue #11：日期邏輯在不同 TZ 子行程下結果必須相同（台北跨日邊界）。
   'tests/timezone_independence_test.js',
   'tests/tx_single_connection_test.js',
@@ -299,6 +301,8 @@ const DB = [
   // 雅正轉 YZM-09：對上的舊課自動轉入。
   'tests/yazheng_auto_transfer_db_test.js',
   'tests/line_bot_sync_db_test.js',
+  // 報名單加項目（游泳／羽球）：遷移、手動建檔、PATCH＋稽核、上課紀錄篩選、回填腳本；自建拋棄式庫。
+  'tests/enrollment_sport_db_test.js',
 ];
 
 /** 漏網檢查：tests/ 與 tests/release/ 的每個 .js 都必須被分層，否則整輪失敗。 */

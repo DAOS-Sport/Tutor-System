@@ -11,6 +11,11 @@ const React = adminRequire('react');
 const { transformSync } = adminRequire('esbuild');
 const file = path.join(admin, 'src/pages/enrollments/EditEnrollmentModal.jsx');
 const { code } = transformSync(fs.readFileSync(file, 'utf8'), { loader: 'jsx', format: 'cjs' });
+// 項目（游泳／羽球）清單用真的前端常數檔，不另寫一份假的。
+const sportsFile = path.join(admin, 'src/constants/sports.mjs');
+const sportsModule = { exports: {} };
+vm.runInNewContext(transformSync(fs.readFileSync(sportsFile, 'utf8'), { format: 'cjs' }).code,
+  { module: sportsModule, exports: sportsModule.exports }, { filename: sportsFile });
 
 function renderEditor(enrollment, persist = (payload) => payload) {
   const state = [];
@@ -33,6 +38,7 @@ function renderEditor(enrollment, persist = (payload) => payload) {
       },
     },
     '../../api/venues': {},
+    '../../constants/sports.mjs': sportsModule.exports,
     '../../api/staff': {},
     '../../context/ToastContext': {
       useToast: () => ({ success() {}, error() {} }),
@@ -141,4 +147,18 @@ test('兩個分頁編輯同單時，改教練保留另一分頁已儲存的價�
     expected.push({ afterB: amounts, afterA: amounts, tabB: [field], tabA: [], coach: 'replacement-coach' });
   }
   assert.deepEqual(actual, expected);
+});
+
+test('項目：沒改就不送 sport（不多寫稽核），改了才送新值', async () => {
+  const snapshot = { original_price: 6000, final_price: 6000, sport: '游泳' };
+  const [untouched] = await submitEditor(renderEditor(snapshot), [], false);
+  assert.equal('sport' in untouched, false);
+
+  const editor = renderEditor(snapshot);
+  const [select] = descendants(editor.render(), (node) => node.props.value === '游泳');
+  select.props.onChange('羽球');
+  const [form] = descendants(editor.render(), (node) => node.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.equal(editor.updates.length, 1);
+  assert.equal(editor.updates[0].sport, '羽球');
 });

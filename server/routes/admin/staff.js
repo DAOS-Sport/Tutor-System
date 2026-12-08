@@ -751,7 +751,7 @@ router.delete('/bulk', requireAdminAuth, requireResource('staff'), async (req, r
 /**
  * Task #91：教練清單 lookup（給 EditEnrollmentModal 等需要 coaches.id UUID 的內部用途）。
  * 取代 GET /api/admin/coaches?venueId=...&status=active（後者已 410）。
- * 回 { id (coach UUID), ragic_employee_id, name, phone, is_senior, pricing_multiplier, venue_ids[], is_active }
+ * 回 { id (coach UUID), ragic_employee_id, name, phone, is_senior, pricing_multiplier, venue_ids[], is_active, teaching_items[] }
  */
 router.get('/coaches',
   requireAdminAuth,
@@ -799,6 +799,8 @@ router.get('/coaches',
         is_active: !!row.is_active,
         is_placeholder: !!row.is_placeholder,
         venue_ids: cleanVenueList(row.venue_ids),
+        // Ragic H01 教學項目：手動建檔依它預選報名項目（游泳／羽球）。
+        teaching_items: Array.isArray(row.teaching_items) ? row.teaching_items : [],
       })));
     } catch (err) {
       console.error('[admin/staff/coaches]', err);

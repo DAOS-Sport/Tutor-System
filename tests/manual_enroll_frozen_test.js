@@ -19,6 +19,8 @@
  *              頁面底部的暫存清單換成 components/ManualEnrollRecords.jsx（從資料庫列出登入帳號建的單），
  *              移除只存在畫面上的暫存陣列與其 CSV 匯出。只改頁面；路由（凍結區）不動，路由指紋不變。
  *   主人 2026-12-03 Orca item 109 e3319 同意，只改證號提示文字。
+ *   專案擁有者 2026-12-08 同意，只加「項目」欄位（游泳／羽球，教練費核算分開對照用）：路由多接 sport、驗證並寫入 INSERT，
+ *              頁面多一個項目下拉（選教練後依教學項目預選）；其他一個字都不動。
  */
 const fs = require('fs');
 const path = require('path');
@@ -26,8 +28,8 @@ const crypto = require('crypto');
 const assert = require('assert');
 
 const ROOT = path.join(__dirname, '..');
-const EXPECTED_ROUTE = '3b59adad7aa32bedd61323be260cc9905a7a6ec72f4be5ae275bb3e2821bbbf6';
-const EXPECTED_PAGE = 'a17cd053b28a2e4bf37ed3596eb45d42942d9bfa1ea3c101f5016a7cba652a14';
+const EXPECTED_ROUTE = '9051f98f9b9242bcb35bd4a29ce59137ecb3893459260b227dbd9aa8effbf1dc';
+const EXPECTED_PAGE = '203ae8061ae2134d26d39d8a732ee3e7890641fe83d573ebe9a5cf18ef9e3093';
 const HOW_TO = '手動建檔是凍結區（CLAUDE.md「手動建檔凍結令」）：改之前必須先取得擁有者明確同意；同意後才在同一次變更更新本測試的指紋與同意紀錄。';
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
