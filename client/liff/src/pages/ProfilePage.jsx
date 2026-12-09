@@ -57,12 +57,16 @@ function parentFormFrom(parent) {
     // 身分欄位已從 UI 移除：沿用既有值，未設定時預設「一般身分」。
     identity: parent?.identity || '一般身分',
     gender: normalizeGender(parent?.gender),
-    email: String(parent?.email || '').trim().toLowerCase() === 'user41f6f1e4@example.com' ? '' : (parent?.email || ''),
+    email: isTempEmail(parent?.email) ? '' : (parent?.email || ''),
     home_phone: parent?.home_phone || '',
     line_id: parent?.line_id || '',
     home_address: parent?.home_address || '',
   };
 }
+
+// 遷移用的暫用信箱。比對時兩邊都轉小寫：Replit 同步會把這個假值換回真值，真值的大小寫不一定相同。
+const TEMP_EMAIL = 'user41f6f1e4@example.com';
+const isTempEmail = (v) => String(v || '').trim().toLowerCase() === TEMP_EMAIL.toLowerCase();
 
 function syncErrMsg(e, context = 'parent') {
   const code = e?.response?.data?.code;
@@ -358,7 +362,7 @@ export default function ProfilePage() {
       onAction: () => { editStudent(incompleteStudent); openEdit('student'); },
     });
   }
-  if (String(profile.email || '').trim().toLowerCase() === 'user41f6f1e4@example.com') {
+  if (isTempEmail(profile.email)) {
     reminders.push({
       key: 'email', icon: 'mail', title: '信箱需要更新',
       body: '目前信箱為暫用資料，無法接收通知。請更新為您自己的 Email。',

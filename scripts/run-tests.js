@@ -48,6 +48,7 @@ const UNIT = [
   'tests/route_code_splitting_test.js',
   'tests/open_errors_test.js',
   'tests/profile_information_notice_test.js',
+  'tests/temp_email_case_test.js',
   'tests/sync_hardening_test.js',
   'tests/tutoring_feed_test.js',
   'tests/weekly_filters_2026_09_test.js',
@@ -329,6 +330,7 @@ function runFiles(files, extraEnv) {
   const rootCwd = new Set([
     'tests/error_boundary_taipei_test.js',
     'tests/profile_information_notice_test.js',
+    'tests/temp_email_case_test.js',
     'tests/sync_hardening_test.js',
     'tests/ragic_canary_state_test.js',
   ]);
