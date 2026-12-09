@@ -129,7 +129,7 @@ async function sendMail({ to, subject, html, text, attachments }) {
   }
 
   // 使用者指定的遷移暫用地址不是收件人；不可寄出付款或學員資訊。
-  if ([original, target].some((address) => String(address).trim().toLowerCase() === 'user41f6f1e4@example.com')) {
+  if ([original, target].some((address) => String(address).trim().toLowerCase() === 'user41f6f1e4@example.com'.toLowerCase() /* 同步換回的真值大小寫不一定相同 */)) {
     return Object.assign(result, { status: 'skipped', reason: 'PLACEHOLDER_RECIPIENT' });
   }
 
