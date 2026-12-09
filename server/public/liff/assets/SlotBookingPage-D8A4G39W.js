@@ -1,0 +1,1 @@
+import{C as s,a as t,j as a}from"./index-BIauL3P1.js";import{S as r}from"./SlotPicker-B9Cfoo8w.js";import"./slots--5g2YpIT.js";function p(){const{periodId:o}=s(),e=t();return a.jsx(r,{periodId:o,onBooked:()=>e(`/my-lessons?period=${o}`,{replace:!0})})}export{p as default};

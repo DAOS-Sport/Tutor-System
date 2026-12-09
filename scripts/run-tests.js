@@ -36,6 +36,8 @@ const UNIT = [
   'tests/policy_handshake_test.js',
   'tests/promotion_form_defaults_test.js',
   'tests/refund_policy_notice_test.js',
+  // 首頁、個人頁小圖示版面：入口、提醒卡、我的家庭面板與 44px 觸控目標（純原始碼＋SSR，不連 DB）。
+  'tests/liff_icon_entries_test.js',
   'tests/session_quick_search_test.js',
   'tests/demo_seed_production_guard_test.js',
   'tests/error_boundary_taipei_test.js',

@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import CourseCard from '../components/CourseCard';
-import GuideEntry from '../components/GuideEntry';
 import PendingPaymentBanner from '../components/PendingPaymentBanner';
 import IncompleteGroupOrdersBanner from '../components/IncompleteGroupOrdersBanner';
-import RefundPolicyNotice from '../components/RefundPolicyNotice';
+import RefundPolicyNotice, { REFUND_POLICY_TITLE } from '../components/RefundPolicyNotice';
 import LoadingSpinner from '../components/LoadingSpinner';
+import BottomSheet from '../components/BottomSheet';
+import { IconEntry } from '../components/IconEntry';
+import ReminderCard from '../components/ReminderCard';
+import FamilySheet, { FamilyEntry, familySummary } from '../components/FamilySheet';
+import useFamilyBlock from '../hooks/useFamilyBlock';
 import { promotionsApi } from '../api/promotions';
 import { courseTypesApi } from '../api/courseTypes';
 import { parentsApi } from '../api/parents';
@@ -28,6 +32,10 @@ const TYPE_META = Object.fromEntries(COURSE_TYPES.map((t) => [t.type, t]));
 // 折扣文字改由 utils/promotionLabel 提供，與教練端今日頁共用同一份實作。
 const promotionValue = promotionValueLabel;
 
+// 家庭邀請提醒按「稍後」或 × 之後不再顯示（存在這支手機上；改文案要重新提醒就升版號）。
+const FAMILY_PROMPT_KEY = 'daos.liff.familyInvitePrompt.dismissed.v1';
+const readFlag = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+
 export default function HomePage() {
   const navigate = useNavigate();
   const { parent } = useAuth();
@@ -35,6 +43,20 @@ export default function HomePage() {
   const [promos, setPromos] = useState(null);
   const [types, setTypes] = useState(null);
   const [typesError, setTypesError] = useState('');
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [applyDraft, setApplyDraft] = useState(null);
+  const [family, reloadFamily] = useFamilyBlock();
+  const promptKey = `${FAMILY_PROMPT_KEY}:${parent?.id || ''}`;
+  const [promptDismissed, setPromptDismissed] = useState(() => readFlag(promptKey));
+  const familyState = familySummary(family);
+  // 只有這位家長自己、而且可以邀請時才提醒；人數拿不到（null／讀取中）就不顯示，不猜。
+  const showInvitePrompt = !promptDismissed && !!familyState && familyState.solo && familyState.canInvite;
+
+  function dismissInvitePrompt() {
+    try { localStorage.setItem(promptKey, '1'); } catch { /* 存不進去就只在這次瀏覽收起 */ }
+    setPromptDismissed(true);
+  }
 
   useEffect(() => {
     let alive = true;
@@ -97,28 +119,40 @@ export default function HomePage() {
         <p className="mt-1 text-xs opacity-80">挑選喜愛的組別與教練，立即報名 ✨</p>
       </section>
 
-      {/* 2026-11-03 老闆指示：使用期限與退費說明放在首頁橫幅上方，每位家長一進來就看得到（告知義務）。 */}
-      <RefundPolicyNotice />
-
       <PendingPaymentBanner />
-
-      <GuideEntry role="parent" />
 
       <IncompleteGroupOrdersBanner />
 
-      {/* 上課記錄/簽到：整列橫幅、橘底黑字（已移除「課程轉讓」入口） */}
-      <button
-        type="button"
-        data-tour-checkin
-        onClick={() => navigate('/my-courses')}
-        className="mb-5 flex w-full items-center justify-between rounded-2xl bg-brand-amber p-4 text-left text-black active:opacity-90"
-      >
-        <div>
-          <div className="text-sm font-bold">📋 上課記錄/簽到</div>
-          <div className="mt-0.5 text-[11px] text-black/70">出席、簽到與教練筆記</div>
+      {showInvitePrompt && (
+        <ReminderCard
+          icon="people"
+          title="讓家人也能幫孩子簽到"
+          actionLabel="邀請家人"
+          onAction={() => setFamilyOpen(true)}
+          onLater={dismissInvitePrompt}
+          onClose={dismissInvitePrompt}
+        >
+          邀請家人加入家庭，誰帶孩子來上課，都能用自己的手機簽到。
+        </ReminderCard>
+      )}
+
+      {/* 四個入口：上課簽到、教學指南、期限退費、我的家庭。
+          2026-11-03 老闆指示的使用期限與退費說明（告知義務）改由「期限退費」點開看全文，內容不刪。 */}
+      <section className="mb-5 rounded-2xl border border-gray-100 bg-white p-2 shadow-sm">
+        <div className="grid grid-cols-4 gap-1">
+          <IconEntry
+            primary
+            data-tour-checkin
+            icon="checkin"
+            label="上課簽到"
+            sub="出席・筆記"
+            onClick={() => navigate('/my-courses')}
+          />
+          <IconEntry data-guide-entry to="/guide" icon="guide" label="教學指南" sub="報名・簽到" />
+          <IconEntry icon="clock" label="期限退費" sub="一年內有效" onClick={() => setPolicyOpen(true)} />
+          <FamilyEntry block={family} variant="home" onClick={() => setFamilyOpen(true)} />
         </div>
-        <span aria-hidden="true">›</span>
-      </button>
+      </section>
 
       {/* 試上課程入口：僅在有任一品項開放試上（F-A07 trial_enabled）時顯示 */}
       {Array.isArray(types) && types.some((t) => t.trial_enabled === true) && (
@@ -208,6 +242,20 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+
+      <BottomSheet open={policyOpen} onClose={() => setPolicyOpen(false)} title={REFUND_POLICY_TITLE}>
+        <RefundPolicyNotice />
+      </BottomSheet>
+
+      <FamilySheet
+        open={familyOpen}
+        onClose={() => setFamilyOpen(false)}
+        block={family}
+        selfName={parent?.name}
+        applyDraft={applyDraft}
+        setApplyDraft={setApplyDraft}
+        onChanged={reloadFamily}
+      />
     </div>
   );
 }
