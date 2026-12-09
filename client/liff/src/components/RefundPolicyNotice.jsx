@@ -44,19 +44,13 @@ export function PolicyAgreement({ checked, onChange }) {
   );
 }
 
-// 首頁卡片：預設收合只露標題與一行摘要，點開看全文。
+// 首頁「期限退費」圖示點開後的全文（放在底部面板裡，標題由面板帶）。內容與原首頁卡片展開後一致。
 export default function RefundPolicyNotice() {
   return (
-    <details className="mb-5 rounded-2xl border border-brand-teal/30 bg-white p-4 shadow-sm">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
-        <div>
-          <div className="text-sm font-bold text-brand-primary">📢 {REFUND_POLICY_TITLE}</div>
-          <div className="mt-0.5 text-[11px] text-gray-500">每期一年內有效・到期後剩餘堂數仍可上完・點開看完整說明</div>
-        </div>
-        <span aria-hidden="true" className="text-gray-400">›</span>
-      </summary>
-      <RefundPolicyList className="mt-3" />
+    <div>
+      <p className="mb-2 text-[12px] text-gray-500">每期一年內有效・到期後剩餘堂數仍可上完</p>
+      <RefundPolicyList />
       <p className="mt-2 text-[10px] text-gray-400">版本 {REFUND_POLICY_VERSION}・如有疑問請洽櫃檯</p>
-    </details>
+    </div>
   );
 }

@@ -95,8 +95,8 @@ export const parentTopicPlans = {
   'parent-family': {
     start: '/profile',
     steps: [
-      live('我的家庭', '這是原個人頁的家庭區；家庭、邀請、申請皆為記憶體 DEMO。', '#family-card', 'profile', 'family'),
-      live('邀請家人加入', '正式操作會建立邀請連結，由對方登入接受；教學不發 POST、不分享。', 'button', 'profile', 'family', '邀請家人加入'),
+      live('我的家庭', '這是個人頁的「我的家庭」面板；家庭、邀請、申請皆為記憶體 DEMO。', '#family-card', 'profile', 'family'),
+      live('邀請家人加入', '正式操作會建立邀請連結，由對方登入接受；教學不發 POST、不分享。', 'button', 'profile', 'family', '用 LINE 傳送邀請'),
       live('申請加入家人的家庭', '展開原申請表，核對對方家長與孩子，需對方同意才加入。', '[data-guide-family-apply]', 'profile', 'apply'),
       live('孩子的名字', '填對方已登記的孩子姓名；DEMO 只存在本頁記憶體。', '[data-guide-family-child]', 'profile', 'apply'),
       live('對方家長的手機', '正式操作逐碼核對手機；DEMO 不是真實手機，也不做身分查找。', '[data-guide-family-phone]', 'profile', 'apply'),

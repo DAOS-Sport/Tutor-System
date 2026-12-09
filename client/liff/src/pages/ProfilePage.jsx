@@ -12,7 +12,9 @@ import studentIdNumber from '@student-id-number';
 // Collapsible 原本定義在本檔案底部，教練端個人頁要用同一個外觀，已抽到共用元件。
 import Collapsible from '../components/Collapsible';
 import ConfirmModal from '../components/ConfirmModal';
-import FamilyCard from '../components/FamilyCard';
+import FamilySheet, { FamilyEntry } from '../components/FamilySheet';
+import { IconEntry } from '../components/IconEntry';
+import ReminderCard from '../components/ReminderCard';
 import { useGuideDemo, demoStudent } from '../utils/guideDemo';
 
 const BLOOD_TYPE_OPTIONS = ['A', 'B', 'O', 'AB', '不清楚'];
@@ -131,14 +133,16 @@ export default function ProfilePage() {
   const [editOpen, setEditOpen] = useState(() => !!guide && ['parent', 'student'].includes(guide.view));
   const [parentOpen, setParentOpen] = useState(() => guide?.view === 'parent');
   const [studentOpen, setStudentOpen] = useState(() => guide?.view === 'student');
-  // 家庭帳號（規格 §8、§14）：「我的家庭」折疊列（在編輯資料下方）＋申請表單的內容（null＝沒打開）。
-  // 頂端重複提示、新增學員被擋時會展開折疊列並帶資料打開表單。
+  // 家庭帳號（規格 §8、§14）：「我的家庭」底部面板的開關＋申請表單的內容（null＝沒打開）。
+  // 頂端的「申請合併」提醒、新增學員被擋時會打開面板並帶資料打開表單。
   const [familyOpen, setFamilyOpen] = useState(() => !!guide && ['family', 'apply'].includes(guide.view));
   const [applyDraft, setApplyDraft] = useState(() => guide?.view === 'apply'
     ? { student_name: 'DEMO 學員', parent_phone: 'DEMO-不是真實手機', relationship: 'other', note: 'DEMO 教學備註' }
     : null);
   // 新增學員時身分證已在別的帳號 → 不顯示紅字，改成說明＋「申請加入家庭」
   const [dupApply, setDupApply] = useState(null);
+  // 提醒卡一次只放一張；按「稍後」只在這次瀏覽換下一則，不記住。
+  const [skippedReminders, setSkippedReminders] = useState([]);
 
   useEffect(() => {
     if (!guide) return;
@@ -197,13 +201,20 @@ export default function ProfilePage() {
     [profile]
   );
 
-  const incompleteStudent = students.find((student) => Object.keys(validateStudent(student)).length > 0 || !normalizeGender(student.gender));
+  const incompleteStudents = students.filter((student) => Object.keys(validateStudent(student)).length > 0 || !normalizeGender(student.gender));
+  const incompleteStudent = incompleteStudents[0];
 
-  // 展開「我的家庭」、打開申請表單並捲過去
+  // 打開「我的家庭」面板並帶資料打開申請表單
   function openFamilyApply(draft) {
     setFamilyOpen(true);
     setApplyDraft(draft);
-    setTimeout(() => document.getElementById('family-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  }
+
+  // 圖示入口：打開編輯資料區（可指定要展開的子區）並捲過去
+  function openEdit(section) {
+    setEditOpen(true);
+    if (section === 'student') setStudentOpen(true);
+    setTimeout(() => document.getElementById('profile-edit')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
   }
 
   async function reloadProfile() {
@@ -324,6 +335,40 @@ export default function ProfilePage() {
 
   if (!profile) return null;
 
+  // 提醒（依重要性排序，一次只顯示第一張）：出現條件與動作沿用原本的三則橫條，只改外觀與排序。
+  const familyBlock = profile.family;
+  const reminders = [];
+  if (familyBlock && !familyBlock.family && familyBlock.join_request?.status !== 'pending'
+    && (familyBlock.duplicates || []).length > 0) {
+    reminders.push({
+      key: 'merge', icon: 'people', title: '孩子也在另一個家長帳號裡',
+      body: '如果你們是一家人，合併成同一個家庭後，兩位家長都能幫孩子簽到，堂數共用。',
+      actionLabel: '申請合併',
+      onAction: () => {
+        const dup = students.find((st) => st.id === familyBlock.duplicates[0].student_id);
+        openFamilyApply({ student_name: dup?.name || familyBlock.duplicates[0].name || '', parent_phone: '' });
+      },
+    });
+  }
+  if (incompleteStudent) {
+    reminders.push({
+      key: 'student', icon: 'student', title: '學員資料待補',
+      body: '部分學員資料尚未完整或需要修正，不影響您既有的課程與權益。請將學員資訊填寫正確；如無法修改，請聯絡櫃台協助。',
+      actionLabel: '補填學員資料',
+      onAction: () => { editStudent(incompleteStudent); openEdit('student'); },
+    });
+  }
+  if (String(profile.email || '').trim().toLowerCase() === 'user41f6f1e4@example.com') {
+    reminders.push({
+      key: 'email', icon: 'mail', title: '信箱需要更新',
+      body: '目前信箱為暫用資料，無法接收通知。請更新為您自己的 Email。',
+      actionLabel: '更新信箱',
+      onAction: () => { setParentOpen(true); openEdit(); },
+    });
+  }
+  const pendingReminders = reminders.filter((r) => !skippedReminders.includes(r.key));
+  const reminder = pendingReminders[0];
+
   return (
     <div className="px-4 py-4 pb-10">
       <div className="mb-4 rounded-xl bg-brand-primary p-4 text-white">
@@ -333,33 +378,40 @@ export default function ProfilePage() {
         {profile.email && <div className="text-xs opacity-90">{profile.email}</div>}
       </div>
 
-      {incompleteStudent && (
-        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          部分學員資料尚未完整或需要修正，不影響您既有的課程與權益。請將學員資訊填寫正確；如無法修改，請聯絡櫃台協助。
-          <button type="button" className="ml-2 font-bold underline" onClick={() => { setEditOpen(true); setStudentOpen(true); editStudent(incompleteStudent); }}>補填學員資料</button>
-        </div>
+      {reminder && (
+        <ReminderCard
+          key={reminder.key}
+          icon={reminder.icon}
+          title={reminder.title}
+          actionLabel={reminder.actionLabel}
+          onAction={reminder.onAction}
+          onLater={() => setSkippedReminders((s) => [...s, reminder.key])}
+          moreCount={pendingReminders.length - 1}
+        >
+          {reminder.body}
+        </ReminderCard>
       )}
 
-      {String(profile.email || '').trim().toLowerCase() === 'user41f6f1e4@example.com' && (
-        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          目前信箱為暫用資料，無法接收通知。請更新為您自己的 Email。
-          <button type="button" className="ml-2 font-bold underline" onClick={() => { setEditOpen(true); setParentOpen(true); }}>更新信箱</button>
+      <section className="mb-4 rounded-2xl border border-gray-100 bg-white p-3 shadow-sm">
+        <h3 className="mb-1 px-1 text-base font-bold text-brand-primary">我的帳號</h3>
+        <div className="grid grid-cols-4 gap-1">
+          <IconEntry icon="user" label="編輯資料" onClick={() => (editOpen ? setEditOpen(false) : openEdit())} />
+          <IconEntry
+            icon="student"
+            label="學員資料"
+            badge={incompleteStudents.length}
+            sub={incompleteStudents.length ? '待補資料' : `共 ${students.length} 位`}
+            warn={incompleteStudents.length > 0}
+            onClick={() => openEdit('student')}
+          />
+          <FamilyEntry block={familyBlock} variant="profile" onClick={() => setFamilyOpen(true)} />
+          <IconEntry icon="courses" label="我的課程" sub="剩餘堂數" to="/my-courses" />
         </div>
-      )}
+      </section>
 
-      {profile.family && !profile.family.family && profile.family.join_request?.status !== 'pending'
-        && (profile.family.duplicates || []).length > 0 && (
-        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          你登記的孩子跟另一個家長帳號是同一人。如果你們是一家人，可以申請合併到同一個家庭。
-          <button type="button" className="ml-2 font-bold underline" onClick={() => {
-            const dup = students.find((st) => st.id === profile.family.duplicates[0].student_id);
-            openFamilyApply({ student_name: dup?.name || profile.family.duplicates[0].name || '', parent_phone: '' });
-          }}>申請合併</button>
-        </div>
-      )}
-
-      {/* 編輯資料：橫條 → 點擊展開「家長資料 / 學員資料」兩個子橫條 → 各自再點擊往下展開內容 */}
-      <div className="mb-4">
+      {/* 編輯資料：點圖示展開 → 「家長資料 / 學員資料」兩個子橫條 → 各自再點擊往下展開內容。
+          收合時整塊藏起來，內容仍由 Collapsible 依 open 決定要不要掛載。 */}
+      <div id="profile-edit" hidden={!editOpen} className="mb-4">
         <Collapsible title="編輯資料" open={editOpen} onToggle={() => setEditOpen((o) => !o)} accent>
           <div className="space-y-2.5">
             <Collapsible title="家長資料" open={parentOpen} onToggle={() => setParentOpen((o) => !o)} nested>
@@ -410,6 +462,11 @@ export default function ProfilePage() {
             </Collapsible>
 
             <Collapsible title="學員資料" subtitle={`共 ${students.length} 位`} open={studentOpen} onToggle={() => setStudentOpen((o) => !o)} nested>
+              {incompleteStudent && (
+                <p role="status" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[12px] leading-5 text-amber-900">
+                  部分學員資料尚未完整或需要修正，不影響您既有的課程與權益。請將學員資訊填寫正確；如無法修改，請聯絡櫃台協助。
+                </p>
+              )}
               <p className="mb-2 text-[11px] leading-5 text-gray-400">
                 可新增或編輯學員資料。若需停用、移除或轉出學員（含暫時寄掛的小孩），請洽櫃台，或透過 LINE 官方帳號聯繫。
               </p>
@@ -482,11 +539,9 @@ export default function ProfilePage() {
         </Collapsible>
       </div>
 
-      {/* 我的家庭：同樣是折疊列，放在編輯資料下方（功能沒開時整列不出現） */}
-      <div id="family-card">
-        <FamilyCard block={profile.family || null} open={familyOpen} onToggle={() => setFamilyOpen((o) => !o)}
-          applyDraft={applyDraft} setApplyDraft={setApplyDraft} onChanged={reloadProfile} />
-      </div>
+      {/* 我的家庭：底部面板，由圖示、「申請合併」提醒或新增學員被擋時打開（功能沒開時 block 是 null，不出現） */}
+      <FamilySheet open={familyOpen} onClose={() => setFamilyOpen(false)} block={profile.family || null} selfName={profile.name}
+        applyDraft={applyDraft} setApplyDraft={setApplyDraft} onChanged={reloadProfile} />
 
       <ConfirmModal open={!!validationNotice} title="還差一點點，請確認資料"
         confirmLabel="返回填寫" cancelLabel="關閉"
