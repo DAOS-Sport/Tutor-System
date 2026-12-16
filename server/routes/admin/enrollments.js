@@ -867,6 +867,7 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
     const venueChanged  = venueId !== oldVenueId;
     const coachChanged  = (coachId && coachId !== row.coach_id) || (coachName !== oldCoachName);
     let reassignedSessions = 0;
+    let fromPlaceholderTransfer = false;
 
     // 教練 / 場館變更 → 同步未來尚未上課的 sessions（best-effort）
     // 透過 course_periods.admin_enrollment_id 軟連結；舊資料無連結時，這裡用
@@ -914,11 +915,60 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
           );
         }
       }
+      // 家庭共班（一對二以上）的兄弟單共用一個 course_period，它只連到其中一張單
+      // （admin_enrollment_id），其餘兄弟單要用 (enrollment_batch_id, period_number) 找到同一期。
       const periods = await client.query(
-        `SELECT id FROM course_periods WHERE admin_enrollment_id = $1`, [id]
+        `SELECT id FROM course_periods
+          WHERE admin_enrollment_id = $1
+             OR ($2::uuid IS NOT NULL AND enrollment_batch_id = $2::uuid AND period_number = $3)`,
+        [id, row.enrollment_batch_id || null, row.period_number ?? null]
       );
       const periodIds = periods.rows.map((r) => r.id);
-      if (periodIds.length > 0) {
+      // 原教練是「待分配」：櫃台常在上過一兩堂後才補派教練。這種情況整期都算新教練，
+      // 已上過的課也一併改過去；「待分配」不是真的原教練，不記進 reassigned_from_coach_id。
+      const fromPlaceholder = oldCoachUuid
+        ? (await client.query(
+          `SELECT COALESCE(is_placeholder, FALSE) AS p FROM coaches WHERE id = $1`, [oldCoachUuid])).rows[0]?.p === true
+        : false;
+      fromPlaceholderTransfer = fromPlaceholder;
+      if (periodIds.length > 0 && fromPlaceholder) {
+        await client.query(
+          `UPDATE course_periods SET coach_id = $2, venue_id = $3, updated_at = NOW()
+             WHERE id = ANY($1::uuid[])`,
+          [periodIds, coachId, venueId]
+        );
+        const upd = await client.query(
+          `UPDATE course_sessions cs
+              SET coach_id = $2, updated_at = NOW()
+            WHERE cs.course_period_id = ANY($1::uuid[])
+              AND (cs.coach_id IS NULL
+                   OR cs.coach_id IN (SELECT id FROM coaches WHERE COALESCE(is_placeholder, FALSE)))`,
+          [periodIds, coachId]
+        );
+        reassignedSessions = upd.rowCount || 0;
+        // 同班兄弟單還掛「待分配」的，跟著改成同一位教練（同一班只會有一位教練）。
+        if (row.enrollment_batch_id) {
+          const sib = await client.query(
+            `UPDATE admin_enrollments ae
+                SET coach = $4, coach_id = $5, updated_at = NOW()
+              WHERE ae.enrollment_batch_id = $1::uuid AND ae.period_number = $2 AND ae.id <> $3
+                AND ae.coach_id IN (SELECT id FROM coaches WHERE COALESCE(is_placeholder, FALSE))
+                AND ae.status NOT IN ('cancelled', 'refunded')
+            RETURNING ae.id, ae.coach_id`,
+            [row.enrollment_batch_id, row.period_number ?? null, id, coachName, coachId]
+          );
+          for (const s of sib.rows) {
+            await client.query(
+              `INSERT INTO admin_enrollment_audit_logs
+                 (enrollment_id, action, by_user, reason, before_coach_id, after_coach_id, before_coach, after_coach,
+                  before_venue_id, after_venue_id)
+               VALUES ($1, 'transfer_coach', $2, $3, $4, $5, $6, $7, $8, $8)`,
+              [s.id, by, `同班兄弟單 ${id} 改派，教練 ${oldCoachName} → ${coachName}`,
+               oldCoachUuid, coachId, oldCoachName || null, coachName, row.venue_id || null]
+            );
+          }
+        }
+      } else if (periodIds.length > 0) {
         // 既有課堂若沒有 session.coach_id，查詢會以 course_periods.coach_id 代入；
         // 先把它們固定為原教練，避免中途換教練後過去紀錄整批跑到新教練名下。
         if (oldCoachUuid) {
@@ -958,7 +1008,9 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
       const reasonParts = [];
       if (venueChanged) reasonParts.push(`場館 ${oldVenueId} → ${venueId}`);
       if (coachChanged) reasonParts.push(`教練 ${oldCoachName} → ${coachName}`);
-      if (reassignedSessions > 0) reasonParts.push(`重新指派 ${reassignedSessions} 堂未來課程`);
+      if (reassignedSessions > 0) reasonParts.push(fromPlaceholderTransfer
+        ? `整期 ${reassignedSessions} 堂改為新教練（原為待分配，含已上過的課）`
+        : `重新指派 ${reassignedSessions} 堂未來課程`);
       await client.query(
         `INSERT INTO admin_enrollment_audit_logs
            (enrollment_id, action, by_user, reason,

@@ -306,6 +306,7 @@ const DB = [
   'tests/line_bot_sync_db_test.js',
   // 報名單加項目（游泳／羽球）：遷移、手動建檔、PATCH＋稽核、上課紀錄篩選、回填腳本；自建拋棄式庫。
   'tests/enrollment_sport_db_test.js',
+  'tests/assign_placeholder_period_db_test.js',
 ];
 
 /** 漏網檢查：tests/ 與 tests/release/ 的每個 .js 都必須被分層，否則整輪失敗。 */
