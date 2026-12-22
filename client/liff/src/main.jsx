@@ -5,6 +5,7 @@ import liff from '@line/liff';
 import App from './App';
 // 與後台共用同一份，見 client/shared/ErrorBoundary.jsx 的說明。
 import ErrorBoundary from '../../shared/ErrorBoundary.jsx';
+import { captureArea } from './utils/areaEntry.mjs';
 import './index.css';
 
 const LIFF_ID_PARENT = import.meta.env.VITE_LIFF_ID_PARENT || import.meta.env.VITE_LIFF_ID;
@@ -67,6 +68,7 @@ function normalizeCoachLanding() {
 }
 
 function mount() {
+  captureArea(window.location.search);
   ReactDOM.createRoot(document.getElementById('root')).render(
     <ErrorBoundary app={isCoachPath() ? '教練端' : '家長端'}>
       <BrowserRouter basename="/liff">

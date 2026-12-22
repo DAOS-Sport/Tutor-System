@@ -8,6 +8,7 @@ import { coachGuideContext } from '../utils/coachGuideDemo';
 import { parentTopicPlan, parentTourVenue, tourText } from '../utils/parentTopicTours.mjs';
 import { guideDemoContext } from '../utils/guideDemo';
 import { venuesApi } from '../api/venues';
+import { homeOrArea } from '../utils/areaEntry.mjs';
 import { coachesApi } from '../api/coaches';
 import { coursesApi } from '../api/courses';
 import { courseTypesApi } from '../api/courseTypes';
@@ -70,7 +71,7 @@ export default function TopicFeatureTour({ onActiveChange }) {
     setLoadError('');
     (async () => {
       const venues = await venuesApi.list();
-      const homeVenueId = user?.data?.primary_venue_id;
+      const homeVenueId = homeOrArea(user?.data?.primary_venue_id);
       const listedVenue = parentTourVenue(venues, homeVenueId);
       if (!listedVenue) {
         throw Error((venues || []).some((item) => item.id === homeVenueId)

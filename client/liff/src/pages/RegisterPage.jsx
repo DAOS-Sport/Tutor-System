@@ -12,6 +12,7 @@ import { authApi } from '../api/auth';
 import { referralsApi } from '../api/referrals';
 import { coachesApi } from '../api/coaches';
 import { venuesApi } from '../api/venues';
+import { areaVenues, readArea } from '../utils/areaEntry.mjs';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { takeAfterAuth } from '../utils/afterAuth';
@@ -223,6 +224,12 @@ export default function RegisterPage() {
       students: [{ name: '', id_number: '', birth_date: '', gender: '', blood_type: '' }],
     },
   });
+
+  // 地區專用網址：等選項出現後先帶入那個場館，家長不用自己挑。
+  useEffect(() => {
+    const area = readArea();
+    if (venues.some((v) => v.id === area) && !getValues('primary_venue_id')) setValue('primary_venue_id', area);
+  }, [venues, getValues, setValue]);
 
   const { fields, append, remove } = useFieldArray({ control, name: 'students' });
 
@@ -516,7 +523,7 @@ export default function RegisterPage() {
                     className={fieldCls(!!errors.primary_venue_id)}
                   >
                     <option value="">請選擇館別</option>
-                    {venues.map((v) => (
+                    {areaVenues(venues).map((v) => (
                       <option key={v.id} value={v.id}>{v.name}</option>
                     ))}
                   </select>

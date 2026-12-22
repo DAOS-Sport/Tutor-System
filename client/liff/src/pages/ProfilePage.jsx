@@ -5,6 +5,7 @@ import DateTimePicker from '../../../shared/DateTimePicker.jsx';
 const todayTaipeiYMD = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 import { parentsApi } from '../api/parents';
 import { venuesApi } from '../api/venues';
+import { areaVenues, readArea } from '../utils/areaEntry.mjs';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatPlainDate, normalizeGender } from '../utils/format';
@@ -431,7 +432,7 @@ export default function ProfilePage() {
                   <Field label="館別" required error={parentErrors.primary_venue_id}>
                     <select className={fieldCls(parentErrors.primary_venue_id)} value={parentForm.primary_venue_id} onChange={(e) => setParentField('primary_venue_id', e.target.value)}>
                       <option value="">請選擇館別</option>
-                      {venues.map((v) => (
+                      {areaVenues(venues, readArea(), profile?.primary_venue_id).map((v) => (
                         <option key={v.id} value={v.id}>{v.name}</option>
                       ))}
                     </select>
