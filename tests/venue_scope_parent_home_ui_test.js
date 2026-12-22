@@ -52,7 +52,7 @@ const { pathToFileURL } = require('node:url');
   assert.match(source('pages/RegisterPage.jsx'), /if \(picked\.blocked\) \{\s*return \{\s*url: `\/coaches\?/);
   assert.match(source('pages/CoachListPage.jsx'), /venueOutOfParentZone\(venues, venueId, homeVenueId\)/);
   assert.match(source('hooks/useEnrollmentBoot.js'), /venueOutOfParentZone\(venues, venueId, homeVenueId\)/);
-  assert.match(source('pages/EnrollmentPage.jsx'), /homeVenueId: parent\?\.primary_venue_id/);
+  assert.match(source('pages/EnrollmentPage.jsx'), /homeVenueId: homeOrArea\(parent\?\.primary_venue_id\)/);
   assert.match(source('components/TopicFeatureTour.jsx'), /courseTypesApi\.listActive\(listedVenue\.id\)/);
   console.log('venue_scope_parent_home_ui_test: ok');
 })().catch((err) => { console.error(err); process.exitCode = 1; });

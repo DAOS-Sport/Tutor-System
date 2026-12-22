@@ -249,7 +249,7 @@ export default function HomePage() {
             <button type="button" onClick={() => navigate('/profile')} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white">
               去改館別
             </button>
-            <button type="button" onClick={() => { clearArea(); setTypes(null); setAreaCleared(true); }} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-brand-primary">
+            <button type="button" onClick={() => { clearArea(); setMismatch(null); setTypes(null); setAreaCleared(true); }} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-brand-primary">
               看{mismatch.home}的課程
             </button>
           </div>
