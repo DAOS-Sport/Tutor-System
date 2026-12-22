@@ -139,12 +139,12 @@
 |---|---|
 | `FAMILY_NOT_MATCHED` | 請家長加入並綁定 LINE，再核對手機和學員姓名。都對還是不轉，請櫃台查 |
 | `COACH_NOT_UNIQUE` | 核對教練姓名。仍對不到，就把 `counter_no` 交給櫃台 |
-| `ORDER_EXISTS` | 轉過的訂單被取消了，交給櫃台 |
+| `ORDER_EXISTS` | 轉過的訂單已取消或退費，不會再自動轉，交給櫃台 |
 | `RUN_LIMIT` | 正式轉完這一批後，再處理下一批 |
 
 ## 查詢：`GET /`
 
-列出這個場館的包。`state` 是 `waiting` 或 `transferred`。不回傳家長手機和學員姓名。
+列出這個場館的包。`state` 是 `waiting`（等待轉入）、`transferred`（已轉成訂單）或 `cancelled`（轉成的訂單已取消或退費，不會再自動轉，交給櫃台）。不回傳家長手機和學員姓名。
 
 ## 刪除：`DELETE /:no`
 

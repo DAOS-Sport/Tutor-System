@@ -63,7 +63,7 @@ function createServer(context) {
   const server = new McpServer({ name: 'daos-legacy-packages', version: '1.0.0' }, { instructions: INSTRUCTIONS });
 
   server.registerTool('list_legacy_packages', {
-    description: '列出這個場館的舊課程包。state 是 waiting（等待轉入）或 transferred（已轉成訂單）。',
+    description: '列出這個場館的舊課程包。state 是 waiting（等待轉入）、transferred（已轉成訂單）或 cancelled（轉成的訂單已取消或退費，不會再自動轉，交給櫃台）。',
     annotations: { readOnlyHint: true },
   }, run(async () => ({ venue_id: context.venueId, packages: await legacy.listPackages(context.venueId) })));
 
