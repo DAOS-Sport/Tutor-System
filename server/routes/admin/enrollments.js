@@ -15,7 +15,7 @@ const { randomUUID } = require('crypto');
 const { pool } = require('../../models/db');
 const { adminActorName } = require('../../services/studentAudit');
 const { getCourseConfig, CourseConfigError } = require('../../services/courseConfig');
-const { DEFAULT_SPORT, isSport } = require('../../constants/sports');
+const { DEFAULT_SPORT, isSport, SPORT_INVALID_MESSAGE } = require('../../constants/sports');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定，不再寫死角色清單。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
@@ -266,7 +266,7 @@ router.post('/', requireAdminAuth, requireAnyResource('manual-enroll', 'enrollme
   if (!Number.isInteger(totalSessions) || totalSessions < 1) return res.status(400).json({ error: '請填寫有效的總堂數', code: 'SESSIONS_INVALID' });
   // 項目（游泳／羽球）：專案擁有者 2026-12-08 同意手動建檔只加這個欄位。沒帶就是游泳；不在清單內回 400。
   const sport = b.sport === undefined || b.sport === null || b.sport === '' ? DEFAULT_SPORT : b.sport;
-  if (!isSport(sport)) return res.status(400).json({ error: '項目只能是「游泳」或「羽球」', code: 'SPORT_INVALID' });
+  if (!isSport(sport)) return res.status(400).json({ error: '項目只能是「游泳」、「羽球」、「網球」', code: 'SPORT_INVALID' });
 
   // 場館權限（manager/staff 只能建自己館；admin 全部）。
   if (!isVenueInScope(req, venueId)) return res.status(403).json({ error: '無此館別的建檔權限', code: 'VENUE_OUT_OF_SCOPE' });
@@ -595,7 +595,7 @@ router.get('/', requireAdminAuth, requireAnyResource('enrollments', 'refund', 'r
     // 手動建檔的「建檔記錄」：createdBy=me 只列登入帳號自己建的單（2026-11-03）。
     if (!pushCreatedByMe(req, args, where)) return res.status(403).json({ error: '無法確認登入帳號', code: 'ACTOR_REQUIRED' });
     if (status) { args.push(status); where.push(`ae.status = $${args.length}`); }
-    // 項目（?sport=游泳｜羽球）：不帶就是全部。
+    // 項目（?sport=游泳｜羽球｜網球）：不帶就是全部。
     if (req.query.sport) { args.push(String(req.query.sport)); where.push(`ae.sport = $${args.length}`); }
     if (scope) {
       args.push(scope);
@@ -730,7 +730,7 @@ router.get('/:id', requireAdminAuth, requireAnyResource('enrollments', 'refund',
  * PATCH /api/admin/enrollments/:id  — 後台編輯報名基本資料
  * 可編輯欄位：parent_name, parent_phone, students[], coach, course_type,
  *             original_price, final_price, transfer_last_5,
- *             extra_parent_phones[], notes, sport（游泳／羽球，改了會寫一筆 change_sport 稽核）
+ *             extra_parent_phones[], notes, sport（游泳／羽球／網球，改了會寫一筆 change_sport 稽核）
  * 不可在 cancelled / refunded 狀態下修改（業務資料已結案）。
  */
 router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (req, res) => {
@@ -835,7 +835,7 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
     if (body.sport !== undefined) {
       if (!isSport(body.sport)) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ error: '項目只能是「游泳」或「羽球」', code: 'SPORT_INVALID' });
+        return res.status(400).json({ error: SPORT_INVALID_MESSAGE, code: 'SPORT_INVALID' });
       }
       sport = body.sport;
     }

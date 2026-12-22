@@ -34,6 +34,7 @@ const { requireParent } = require('../middlewares/parentAuth');
 const { checkPolicyAck } = require('../services/policyHandshake');
 const { resolveCurrentUnitPrice, coursePeriodTerms, coursePeriodCount } = require('../services/coursePricing');
 const { getCourseConfig, CourseConfigError } = require('../services/courseConfig');
+const { defaultSportForVenue } = require('../constants/sports');
 const { VENUE_OUT_OF_ZONE, isVenueOpenToParent } = require('../services/parentVenueZone');
 const {
   createCheckoutSession,
@@ -649,8 +650,8 @@ router.post('/', async (req, res) => {
              (id, parent_name, parent_phone, students, coach, coach_id, venue_id, course_type,
               original_price, final_price, transfer_last_5, payment_proof_url, status, submitted_at,
               period_count, period_number, enrollment_batch_id, checkout_id, carrier, tax_id, payment_method,
-              order_kind, total_sessions, used_sessions, student_ids, purchased_pricing_multiplier)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending_payment',$13,1,$14,$15,$16,$17,$18,$19,$20,$21,0,$22,$23)`,
+              order_kind, total_sessions, used_sessions, student_ids, purchased_pricing_multiplier, sport)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending_payment',$13,1,$14,$15,$16,$17,$18,$19,$20,$21,0,$22,$23,$24)`,
           [
             eid, parentRow.name, parentRow.phone, [student.name],
             coachName, coachId, venueId, Number(p.course_type),
@@ -658,6 +659,7 @@ router.post('/', async (req, res) => {
             paymentProofUrl, submittedAt, period, batchId, checkout.checkoutId,
             identityInput.value.carrier || null, identityInput.value.taxId,
             paymentMethod, orderKind, isTrial ? 1 : terms.sessionsPerPeriod, [student.id], multiplier,
+            defaultSportForVenue(venueId),
           ]
         );
         await client.query(

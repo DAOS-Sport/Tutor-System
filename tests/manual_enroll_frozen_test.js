@@ -21,6 +21,7 @@
  *   主人 2026-12-03 Orca item 109 e3319 同意，只改證號提示文字。
  *   專案擁有者 2026-12-08 同意，只加「項目」欄位（游泳／羽球，教練費核算分開對照用）：路由多接 sport、驗證並寫入 INSERT，
  *              頁面多一個項目下拉（選教練後依教學項目預選）；其他一個字都不動。
+ *   專案擁有者 2026-12-22 同意，「項目」加網球：路由只改一句錯誤提示；頁面選項與預選來自共用常數檔，頁面檔案不動、指紋不變。
  */
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +29,7 @@ const crypto = require('crypto');
 const assert = require('assert');
 
 const ROOT = path.join(__dirname, '..');
-const EXPECTED_ROUTE = '9051f98f9b9242bcb35bd4a29ce59137ecb3893459260b227dbd9aa8effbf1dc';
+const EXPECTED_ROUTE = '1752df4f34c23741f7145f9cc3b50f087d02e816d2ee73e64def7a3e66e809e4';
 const EXPECTED_PAGE = '203ae8061ae2134d26d39d8a732ee3e7890641fe83d573ebe9a5cf18ef9e3093';
 const HOW_TO = '手動建檔是凍結區（CLAUDE.md「手動建檔凍結令」）：改之前必須先取得擁有者明確同意；同意後才在同一次變更更新本測試的指紋與同意紀錄。';
 

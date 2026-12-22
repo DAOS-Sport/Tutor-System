@@ -64,20 +64,30 @@ const withSport = (sessions, sport) => sessions.map((s) => ({ ...s, sport }));
 
   await check('項目清單：後端與前端各一份，內容與順序相同', () => {
     assert.deepEqual(back.SPORTS, front.SPORTS);
-    assert.deepEqual(back.SPORTS, ['游泳', '羽球']);
+    assert.deepEqual(back.SPORTS, ['游泳', '羽球', '網球']);
     assert.equal(back.DEFAULT_SPORT, front.DEFAULT_SPORT);
     assert.equal(back.DEFAULT_SPORT, '游泳');
     assert.equal(back.isSport('羽球'), true);
+    assert.equal(back.isSport('網球'), true);
     assert.equal(back.isSport('籃球'), false);
     assert.equal(back.isSport(undefined), false);
   });
 
-  await check('選教練後的預選：含羽球且不含游泳→羽球，其餘游泳', () => {
+  await check('場館的預設項目：竹科（E）→網球，其他場館與沒帶場館→游泳', () => {
+    assert.equal(back.defaultSportForVenue('E'), '網球');
+    for (const id of ['B', 'K', 'L', '', null, undefined]) assert.equal(back.defaultSportForVenue(id), '游泳', String(id));
+  });
+
+  await check('選教練後的預選：含游泳→游泳；否則依清單順序取第一個有教的；都沒有→游泳', () => {
     const pick = front.defaultSportForCoach;
     assert.equal(pick(['羽球']), '羽球');
     assert.equal(pick(['羽球', '籃球']), '羽球');
     assert.equal(pick(['羽球', '游泳']), '游泳');
     assert.equal(pick(['游泳']), '游泳');
+    assert.equal(pick(['網球']), '網球');
+    assert.equal(pick(['籃球', '網球']), '網球');
+    assert.equal(pick(['游泳', '網球']), '游泳');
+    assert.equal(pick(['網球', '羽球']), '羽球');
     assert.equal(pick(['籃球']), '游泳');
     assert.equal(pick([]), '游泳');
     assert.equal(pick(undefined), '游泳');
@@ -87,6 +97,7 @@ const withSport = (sessions, sport) => sessions.map((s) => ({ ...s, sport }));
   await check('sportOf：沒帶、空值、不認得的值都當游泳', () => {
     assert.equal(front.sportOf({ sport: '羽球' }), '羽球');
     assert.equal(front.sportOf({ sport: '游泳' }), '游泳');
+    assert.equal(front.sportOf({ sport: '網球' }), '網球');
     for (const row of [{}, { sport: null }, { sport: '' }, { sport: '籃球' }, null, undefined]) {
       assert.equal(front.sportOf(row), '游泳', JSON.stringify(row));
     }
@@ -178,6 +189,18 @@ const withSport = (sessions, sport) => sessions.map((s) => ({ ...s, sport }));
     // 欄名與樞紐分類逐字相同（樞紐才對得上欄）
     const columnNames = new Set(summary[1].slice(1, -1));
     for (const row of detail.slice(1)) assert.ok(columnNames.has(row[categoryIndex]), row[categoryIndex]);
+  });
+
+  await check('有網球：自成一欄、排在羽球後面，游泳與羽球各欄數字不變', () => {
+    const base = [...sample.swim, ...sample.badminton];
+    const tennis = { ...sample.badminton[0], id: 't1', sport: '網球' };
+    const before = build(base).summary;
+    const { detail, summary } = build([...base, tennis]);
+    assert.deepEqual(summary[1], [...before[1].slice(0, -1), '新北高中網球1.00', '總計']);
+    assert.deepEqual(summary.at(-1), [...before.at(-1).slice(0, -1), 1, before.at(-1).at(-1) + 1]);
+    const row = detail.find((r) => r[detail[0].indexOf('備註')] === '備註 t1');
+    assert.equal(row[detail[0].indexOf('項目')], '網球');
+    assert.equal(row[detail[0].indexOf('場館×係數分類')], '新北高中網球1.00');
   });
 
   await check('樞紐表：新增欄位後列／欄／資料欄索引沒錯位，快取帶得出羽球分類', () => {

@@ -18,7 +18,7 @@ import { useToast } from '../context/ToastContext';
 import ExportMenu from '../components/ExportMenu';
 import EditEnrollmentModal from './enrollments/EditEnrollmentModal';
 import ImageLightbox from '../components/ImageLightbox';
-import { SPORTS, SPORT_BADMINTON, sportOf } from '../constants/sports.mjs';
+import { SPORTS, DEFAULT_SPORT, sportOf } from '../constants/sports.mjs';
 
 const STATUS_OPTIONS = [
   { value: '',                 label: '全部狀態' },
@@ -165,8 +165,8 @@ export default function EnrollmentsPage() {
     { key: 'course_type', label: '組別', render: (r) => (
       <span className="inline-flex items-center gap-1">
         <StatusBadge tone="teal">{courseTypeLabel(r.course_type)}</StatusBadge>
-        {sportOf(r) === SPORT_BADMINTON && (
-          <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">{SPORT_BADMINTON}</span>
+        {sportOf(r) !== DEFAULT_SPORT && (
+          <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">{sportOf(r)}</span>
         )}
       </span>
     ) },
