@@ -6,20 +6,21 @@
  *   POST   /            匯入一批（預設試跑；dry_run: false 才寫入）
  *   POST   /transfer    把對得上的包轉成訂單（預設試跑）
  *   DELETE /:no         刪除還沒轉入的包
+ *   POST   /mcp         同樣四個動作的 MCP 版，給 agent 用
  *
  * 金鑰在 INTEGRATION_KEYS 要有 legacy_import: true，而且只綁一個場館。場館一律由金鑰決定。
  */
 const express = require('express');
 const { requireIntegrationKey, isVenueEnabled } = require('../middlewares/integrationAuth');
 const legacy = require('../services/legacyPackageImport');
-const { enabled: transferEnabled } = require('../services/yazhengAutoTransfer');
+const { handleMcp } = require('../mcp/legacyPackages');
 
 const router = express.Router();
 
 const handle = (fn) => async (req, res) => {
   try { await fn(req, res); } catch (err) {
     console.error('[integrations/legacy-packages]', err.code || err.name);
-    res.status(500).json({ error: '處理失敗，資料沒有寫入完成，請稍後用同一批資料重試', code: 'LEGACY_IMPORT_FAILED' });
+    if (!res.headersSent) res.status(500).json({ error: '處理失敗，資料沒有寫入完成，請稍後用同一批資料重試', code: 'LEGACY_IMPORT_FAILED' });
   }
 };
 
@@ -38,38 +39,27 @@ router.use(requireIntegrationKey, async (req, res, next) => {
 
 const isDryRun = (req) => req.body?.dry_run !== false;
 const context = (req) => ({ venueId: req.venueId, label: req.integration.label });
+const STATUS = { BATCH_INVALID: 400, PACKAGES_INVALID: 400, NOT_FOUND: 404, ALREADY_TRANSFERRED: 409, TRANSFER_DISABLED: 409 };
+const send = (res, result) => res.status(STATUS[result.code] || 200).json(result);
+
+// 只用 POST；GET／DELETE 要回 405，MCP 用戶端才知道這裡沒有串流與連線狀態。
+router.post('/mcp', handle((req, res) => handleMcp(req, res, context(req))));
+router.all('/mcp', (req, res) => res.set('Allow', 'POST').status(405).json({ error: 'MCP 只接受 POST', code: 'METHOD_NOT_ALLOWED' }));
 
 router.get('/', handle(async (req, res) => {
   res.json({ venue_id: req.venueId, packages: await legacy.listPackages(req.venueId) });
 }));
 
 router.post('/', handle(async (req, res) => {
-  const packages = req.body?.packages;
-  if (!Array.isArray(packages) || !packages.length || packages.length > legacy.MAX_BATCH) {
-    return res.status(400).json({ error: `packages 要是 1 到 ${legacy.MAX_BATCH} 筆的陣列`, code: 'BATCH_INVALID' });
-  }
-  const dryRun = isDryRun(req);
-  const result = await legacy.importPackages({ ...context(req), packages, dryRun });
-  if (result.problems) {
-    return res.status(400).json({ error: '有資料不合格，整批都沒有寫入', code: 'PACKAGES_INVALID', problems: result.problems });
-  }
-  return res.json({ dry_run: dryRun, ...result });
+  send(res, await legacy.importBatch({ ...context(req), packages: req.body?.packages, dryRun: isDryRun(req) }));
 }));
 
 router.post('/transfer', handle(async (req, res) => {
-  const dryRun = isDryRun(req);
-  if (!dryRun && !transferEnabled()) {
-    return res.status(409).json({ error: '自動轉入目前關閉', code: 'TRANSFER_DISABLED' });
-  }
-  return res.json({ dry_run: dryRun, ...await legacy.transferPackages({ ...context(req), dryRun }) });
+  send(res, await legacy.transferBatch({ ...context(req), dryRun: isDryRun(req) }));
 }));
 
 router.delete('/:no', handle(async (req, res) => {
-  const outcome = legacy.validNo(req.params.no)
-    ? await legacy.deletePackage({ ...context(req), no: req.params.no }) : 'NOT_FOUND';
-  if (outcome === 'NOT_FOUND') return res.status(404).json({ error: '找不到這個舊單號', code: outcome });
-  if (outcome === 'ALREADY_TRANSFERRED') return res.status(409).json({ error: '已經轉成訂單，不能刪除', code: outcome });
-  return res.json({ deleted: Number(req.params.no) });
+  send(res, await legacy.removePackage({ ...context(req), no: req.params.no }));
 }));
 
 module.exports = router;

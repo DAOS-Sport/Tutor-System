@@ -1,6 +1,43 @@
-# 舊課程包匯入 API
+# 舊課程包匯入（MCP 與 API）
 
-把一個場館的舊系統課程包送進家教系統，並把對得上的包轉成訂單。給主管的 AI 助理直接呼叫。
+把一個場館的舊系統課程包送進家教系統，並把對得上的包轉成訂單。給主管的 AI agent 直接操作。
+
+## 用 MCP 連線（建議）
+
+任何支援 MCP、而且能自訂標頭的 agent 都能用。
+
+| 設定 | 值 |
+|---|---|
+| 傳輸方式 | Streamable HTTP |
+| 網址 | `https://<家教系統網域>/api/integrations/legacy-packages/mcp` |
+| 標頭 | `Authorization: Bearer <金鑰>` |
+
+多數 agent 的設定檔長這樣，欄位名稱以該 agent 的文件為準：
+
+```json
+{
+  "mcpServers": {
+    "hsinchu-legacy": {
+      "type": "http",
+      "url": "https://<家教系統網域>/api/integrations/legacy-packages/mcp",
+      "headers": { "Authorization": "Bearer <金鑰>" }
+    }
+  }
+}
+```
+
+| 工具 | 做什麼 | 對應的 API |
+|---|---|---|
+| `list_legacy_packages` | 查詢 | `GET /` |
+| `import_legacy_packages` | 匯入，預設試跑 | `POST /` |
+| `transfer_legacy_packages` | 轉成訂單，預設試跑 | `POST /transfer` |
+| `delete_legacy_package` | 刪除，沒有試跑 | `DELETE /:no` |
+
+規則和下面的 API 完全相同，連線時也會自動提供給 agent。agent 不能用 MCP 時，再直接呼叫 API。
+
+> 不要給 agent 系統的 `/mcp` 入口。那是維護用的，可以改程式。
+
+## API 連線
 
 - 網址：`https://<家教系統網域>/api/integrations/legacy-packages`
 - 認證：每個請求都帶 `Authorization: Bearer <金鑰>`

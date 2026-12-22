@@ -8,7 +8,7 @@
  */
 const { pool } = require('../models/db');
 const { builtMap, normCoach } = require('./yazhengLegacy');
-const { Hold, loadReference, activeCoaches, validatePackage, runAutoTransfer } = require('./yazhengAutoTransfer');
+const { Hold, loadReference, activeCoaches, validatePackage, runAutoTransfer, enabled: transferEnabled } = require('./yazhengAutoTransfer');
 
 const VENUE_PREFIX = { E: '8' }; // 新竹科學園區
 const MAX_BATCH = 200;
@@ -201,7 +201,30 @@ async function deletePackage({ venueId, label, no }) {
   });
 }
 
+// ── API 與 MCP 共用的入口：回傳值有 code 就是沒做成 ──
+
+async function importBatch({ packages, dryRun, ...context }) {
+  if (!Array.isArray(packages) || !packages.length || packages.length > MAX_BATCH) {
+    return { error: `packages 要是 1 到 ${MAX_BATCH} 筆的陣列`, code: 'BATCH_INVALID' };
+  }
+  const result = await importPackages({ ...context, packages, dryRun });
+  if (result.problems) return { error: '有資料不合格，整批都沒有寫入', code: 'PACKAGES_INVALID', problems: result.problems };
+  return { dry_run: dryRun, ...result };
+}
+
+async function transferBatch({ dryRun, ...context }) {
+  if (!dryRun && !transferEnabled()) return { error: '自動轉入目前關閉', code: 'TRANSFER_DISABLED' };
+  return { dry_run: dryRun, ...await transferPackages({ ...context, dryRun }) };
+}
+
+async function removePackage({ no, ...context }) {
+  const outcome = validNo(no) ? await deletePackage({ ...context, no }) : 'NOT_FOUND';
+  if (outcome === 'NOT_FOUND') return { error: '找不到這個舊單號', code: outcome };
+  if (outcome === 'ALREADY_TRANSFERRED') return { error: '已經轉成訂單，不能刪除', code: outcome };
+  return { deleted: Number(no) };
+}
+
 module.exports = {
-  MAX_BATCH, canImport: (venueId) => Object.hasOwn(VENUE_PREFIX, venueId), validNo,
-  importPackages, listPackages, transferPackages, deletePackage,
+  MAX_BATCH, canImport: (venueId) => Object.hasOwn(VENUE_PREFIX, venueId),
+  listPackages, importBatch, transferBatch, removePackage,
 };

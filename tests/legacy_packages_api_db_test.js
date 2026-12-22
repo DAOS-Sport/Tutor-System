@@ -24,6 +24,9 @@ delete process.env.YZ_AUTO_TRANSFER;
 const SERVER = path.join(__dirname, '..', 'server');
 const express = require(path.join(SERVER, 'node_modules/express'));
 const { pool } = require(path.join(SERVER, 'models/db'));
+const SDK = path.join(SERVER, 'node_modules/@modelcontextprotocol/sdk/dist/cjs/client');
+const { Client } = require(path.join(SDK, 'index.js'));
+const { StreamableHTTPClientTransport } = require(path.join(SDK, 'streamableHttp.js'));
 
 let failures = 0;
 async function check(label, fn) {
@@ -34,7 +37,7 @@ async function check(label, fn) {
 const T = `lpk${Date.now().toString(36)}`;
 const COACH = `測試匯入教練${T}`;
 const PHONE = { bound: '0900124001', unbound: '0900124002', other: '0900124003' };
-const NO = { ok: 77001, wait: 77002, extra: 77003, sibling: 77004 };
+const NO = { ok: 77001, wait: 77002, extra: 77003, sibling: 77004, mcp: 77005 };
 const seqOf = (no) => `8${String(no).padStart(9, '0')}`;
 const OTHER_SEQ = '9903001';
 const parentIds = [];
@@ -239,6 +242,47 @@ console.log('legacy_packages_api_db_test');
         await pool.query(`DELETE FROM yz_legacy_links WHERE enrollment_id = $1`, [order]);
         await pool.query(`DELETE FROM admin_enrollments WHERE id = $1`, [order]);
       }
+    });
+
+    await check('MCP：任何 agent 用同一把金鑰就能操作，權限與 API 相同', async () => {
+      const connect = async (key) => {
+        const client = new Client({ name: 'test-agent', version: '1.0.0' });
+        await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/api/integrations/legacy-packages/mcp`),
+          { requestInit: { headers: { authorization: `Bearer ${key}` } } }));
+        return client;
+      };
+      for (const key of [KEY.read, KEY.other, KEY.all, 'x'.repeat(40)]) await assert.rejects(connect(key));
+      const client = await connect(KEY.write);
+      const use = async (name, args = {}) => {
+        const r = await client.callTool({ name, arguments: args });
+        return { isError: !!r.isError, text: r.content[0].text, get body() { return JSON.parse(r.content[0].text); } };
+      };
+      try {
+        assert.match(client.getInstructions(), /過期/);
+        assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(),
+          ['delete_legacy_package', 'import_legacy_packages', 'list_legacy_packages', 'transfer_legacy_packages']);
+        const one = pkg({ no: NO.mcp, phone: PHONE.unbound, venue_id: 'L' });
+        assert.equal((await use('import_legacy_packages', { packages: [one] })).body.dry_run, true);
+        assert.equal(await stored(NO.mcp), undefined);
+        const bad = await use('import_legacy_packages', { dry_run: false, packages: [{ ...one, total_sessions: 9 }] });
+        assert.deepEqual([bad.isError, bad.body.problems[0].code], [true, 'COUNT_MISMATCH']);
+        // 型別不對要擋下，不能把 "false" 當成正式寫入。
+        assert.equal((await use('import_legacy_packages', { dry_run: 'false', packages: [one] })).isError, true);
+        assert.equal(await stored(NO.mcp), undefined);
+        assert.equal((await use('import_legacy_packages', { dry_run: false, packages: [one] })).body.inserted, 1);
+        assert.equal((await stored(NO.mcp)).venue_id, 'E');
+        const list = (await use('list_legacy_packages')).body.packages;
+        assert.ok(list.some((p) => p.no === NO.mcp) && !list.some((p) => p.counter_no === OTHER_SEQ));
+        const t = (await use('transfer_legacy_packages')).body;
+        assert.ok(t.dry_run && t.waiting.some((w) => w.no === NO.mcp));
+        process.env.YZ_AUTO_TRANSFER = 'off';
+        const off = await use('transfer_legacy_packages', { dry_run: false });
+        delete process.env.YZ_AUTO_TRANSFER;
+        assert.deepEqual([off.isError, off.body.code], [true, 'TRANSFER_DISABLED']);
+        assert.equal((await use('delete_legacy_package', { no: NO.mcp })).body.deleted, NO.mcp);
+        assert.equal((await use('delete_legacy_package', { no: NO.mcp })).isError, true);
+      } finally { await client.close(); }
+      assert.equal((await call('GET', '/mcp', KEY.write)).status, 405);
     });
 
     await check('每次正式寫入、轉入、刪除都留稽核，且不含個資', async () => {
