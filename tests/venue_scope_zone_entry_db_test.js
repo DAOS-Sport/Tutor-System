@@ -128,7 +128,14 @@ async function inner() {
       const seen = async (token) => (await call(token, 'GET', '/course-intros')).data.map((x) => [x.course_type, x.base_price]);
       assert.deepEqual(await seen(manager), [[1, 12000], [3, 7000]]);
       assert.deepEqual(await seen(staff('manager', [])), []);
-      assert.equal((await seen(admin)).length, 4);
+      // 介紹文案每個課別只有一份，管理員每個課別只看到一張卡；各區價格不同時回最低與最高。
+      const all = (await call(admin, 'GET', '/course-intros')).data;
+      assert.deepEqual(all.map((x) => x.course_type), [1, 2, 3]);
+      const prices = (await pool.query(
+        `SELECT course_type, MIN(base_price)::float8 AS lo, MAX(base_price)::float8 AS hi
+           FROM course_type_configs GROUP BY 1 ORDER BY 1`)).rows;
+      assert.deepEqual(all.map((x) => [x.course_type, x.base_price, x.base_price_max]),
+        prices.map((x) => [x.course_type, x.lo, x.hi]));
     });
     await step('課程介紹修改：別區也有的課別主管不能改，只有自己區有的可以，管理員都可以', async () => {
       const save = (token, ct) => call(token, 'PATCH', `/course-intros/${ct}`, { body: '虛構介紹' });
@@ -138,7 +145,9 @@ async function inner() {
       assert.equal((await pool.query(`SELECT 1 FROM admin_course_intros WHERE body = '虛構介紹'`)).rowCount, 0);
       assert.equal((await save(manager, 2)).status, 403);
       assert.equal((await save(manager, 3)).status, 200);
-      assert.equal((await save(admin, 1)).status, 200);
+      const saved = await save(admin, 1);
+      assert.equal(saved.status, 200);
+      assert.equal('base_price' in saved.data, false, '儲存介紹不回價格，避免帶到別區的價');
     });
   } finally {
     server.close();

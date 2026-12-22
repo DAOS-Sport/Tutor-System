@@ -18,9 +18,14 @@ const AM = requireResource('course-intros');
 router.get('/', requireAdminAuth, AM, async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT c.course_type, c.label, c.is_active, c.sort_order,
-              COALESCE(c.base_price, 0)::float8     AS base_price,
-              COALESCE(i.title, c.label)            AS title,
+      // 介紹每個課別只有一份，多個定價區收斂成一列；價格回最低與最高。
+      `SELECT c.course_type,
+              (ARRAY_AGG(c.label ORDER BY c.pricing_zone_id))[1] AS label,
+              BOOL_OR(c.is_active)                  AS is_active,
+              MIN(c.sort_order)                     AS sort_order,
+              COALESCE(MIN(c.base_price), 0)::float8 AS base_price,
+              COALESCE(MAX(c.base_price), 0)::float8 AS base_price_max,
+              COALESCE(i.title, (ARRAY_AGG(c.label ORDER BY c.pricing_zone_id))[1]) AS title,
               COALESCE(i.body, '')                  AS body,
               COALESCE(i.image_url, '')             AS image_url,
               COALESCE(i.title_overridden, FALSE)   AS title_overridden
@@ -28,7 +33,8 @@ router.get('/', requireAdminAuth, AM, async (req, res) => {
     LEFT JOIN admin_course_intros i ON i.course_type = c.course_type
         WHERE $1::text[] IS NULL
            OR c.pricing_zone_id IN (SELECT pricing_zone_id FROM venues WHERE id = ANY($1::text[]))
-        ORDER BY c.sort_order, c.course_type`,
+        GROUP BY c.course_type, i.course_type
+        ORDER BY MIN(c.sort_order), c.course_type`,
       [getScopedVenueIds(req)]
     );
     res.json(r.rows);
@@ -45,7 +51,8 @@ router.patch('/:type', requireAdminAuth, AM, async (req, res) => {
     if (isNaN(ct)) return res.status(400).json({ error: 'invalid type' });
 
     await client.query('BEGIN');
-    const cfg = await client.query(`SELECT label FROM course_type_configs WHERE course_type=$1`, [ct]);
+    const cfg = await client.query(
+      `SELECT label FROM course_type_configs WHERE course_type=$1 ORDER BY pricing_zone_id LIMIT 1`, [ct]);
     if (!cfg.rowCount) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: '無效的 course_type' });
@@ -83,9 +90,7 @@ router.patch('/:type', requireAdminAuth, AM, async (req, res) => {
       return res.status(400).json({ error: 'image_url 長度不可超過 500' });
     }
     // 價格唯一來源已收斂到「課程需求管理 (F-A07)」：本頁(課程介紹)不再寫入 base_price，
-    // 即使前端送來也忽略，只讀回現值顯示，避免價格資料分散。
-    const bpRes = await client.query(`SELECT base_price FROM course_type_configs WHERE course_type = $1`, [ct]);
-    const base_price = Number(bpRes.rows[0]?.base_price || 0);
+    // 即使前端送來也忽略；也不回價格，前端沿用清單的值。
 
     // 原子化：INSERT 預設列；若已存在則套用 patch（COALESCE 保留未提供欄位）
     const newTitleArg = p.title !== undefined ? String(p.title) : null;
@@ -115,7 +120,6 @@ router.patch('/:type', requireAdminAuth, AM, async (req, res) => {
       body: row.body,
       image_url: row.image_url || '',
       title_overridden: row.title_overridden,
-      base_price,
     });
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch (_) {}
