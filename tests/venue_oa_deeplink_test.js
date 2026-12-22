@@ -185,7 +185,7 @@ check('venue_id 是 null（舊 outbox 補寄）不會壞掉', () => {
 
 check('連 LIFF 都沒設定時，整顆按鈕不出現（而不是連到空字串）', () => {
   const b = templates.reconcileSuccess({
-    parentName: '測試家長', venueName: '新竹科學園區', orders: ORDERS,
+    parentName: '測試家長', venueId: 'E', venueName: '新竹科學園區', orders: ORDERS,
     invoiceNumber: 'DL02996195', totalAmount: 3375,
     issuedAt: '2026-08-10T07:30:00Z',
     loginUrl: '', loginVia: 'liff',
@@ -197,9 +197,11 @@ check('連 LIFF 都沒設定時，整顆按鈕不出現（而不是連到空字�
   // 但信本身仍必須完整寄出 —— 那才是這封信的主要內容。
   // 註：單筆訂單走 single 分支（八欄平鋪），本來就不印學員姓名，
   // 學員只出現在多筆訂單的明細表裡，所以這裡不能拿學員名當完整性依據。
-  for (const needle of ['DL02996195', '夢想體育學院-新竹科學園區游泳池', 'NT$ 3,375', '測試教練']) {
+  for (const needle of ['DL02996195', '夢想體育學院-新竹科學園區', 'NT$ 3,375', '測試教練']) {
     assert.ok(b.html.includes(needle), `沒有登入連結時信的正文仍要完整，但少了：${needle}`);
   }
+  // 竹科是網球場地，兩種版本都不能寫成游泳池。
+  assert.ok(!`${b.html}${b.text}`.includes('游泳池'));
 });
 
 check('舊參數名 liffUrl 仍然有效（既有呼叫端與測試沒被打斷）', () => {

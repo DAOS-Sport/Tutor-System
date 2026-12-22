@@ -47,6 +47,7 @@ async function inner() {
   app.use(express.json());
   app.use('/z03', require('../server/routes/admin/ragicZ03'));
   app.use('/families', require('../server/routes/admin/families'));
+  app.use('/customer-parents', require('../server/routes/admin/customerParents'));
   app.use('/staff', require('../server/routes/admin/staff'));
   app.use('/venues', require('../server/routes/venues'));
   const server = app.listen(0, '127.0.0.1');
@@ -132,6 +133,13 @@ async function inner() {
     const eastParent = await parent('虛構東家長', '0900000401', 'ZV1', uid(1));
     const eastSpouse = await parent('虛構東配偶', '0900000402', 'ZV1', uid(2));
     await parent('虛構西家長', '0900000403', 'ZV2', uid(3));
+
+    await step('家長清單用身份篩選，只回符合的人', async () => {
+      await pool.query("UPDATE parents SET identity = '虛構身份' WHERE id = $1", [eastParent]);
+      const r = await call(east, 'GET', `/customer-parents?identity=${encodeURIComponent('虛構身份')}`);
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      assert.deepEqual(r.data.map((p) => p.name), ['虛構東家長']);
+    });
     await parent('虛構西未綁', '0900000404', 'ZV2', null);
     await parent('虛構無館別', '0900000405', null, uid(5));
 
