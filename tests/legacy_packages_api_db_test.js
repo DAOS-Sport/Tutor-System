@@ -12,9 +12,11 @@ assert.ok(['localhost', '127.0.0.1'].includes(target.hostname) && /test|audit/.t
   'disposable loopback test DB required');
 process.env.DATABASE_URL = url;
 
-const KEY = { write: 'w'.repeat(40), read: 'r'.repeat(40), other: 'o'.repeat(40), all: 'a'.repeat(40) };
+const KEY = { write: 'w'.repeat(40), read: 'r'.repeat(40), other: 'o'.repeat(40), all: 'a'.repeat(40), mcp: 'm'.repeat(40) };
 process.env.INTEGRATION_KEYS = JSON.stringify({
   [KEY.write]: { label: '測試寫入', venue_ids: ['E'], legacy_import: true },
+  // 流量上限以標籤計，MCP 另用一個標籤才不會被前面的檢查用完。
+  [KEY.mcp]: { label: '測試 MCP', venue_ids: ['E'], legacy_import: true },
   [KEY.read]: { label: '測試唯讀', venue_ids: ['E'] },
   [KEY.other]: { label: '測試別館', venue_ids: ['L'], legacy_import: true },
   [KEY.all]: { label: '測試不限館', legacy_import: true },
@@ -252,7 +254,7 @@ console.log('legacy_packages_api_db_test');
         return client;
       };
       for (const key of [KEY.read, KEY.other, KEY.all, 'x'.repeat(40)]) await assert.rejects(connect(key));
-      const client = await connect(KEY.write);
+      const client = await connect(KEY.mcp);
       const use = async (name, args = {}) => {
         const r = await client.callTool({ name, arguments: args });
         return { isError: !!r.isError, text: r.content[0].text, get body() { return JSON.parse(r.content[0].text); } };
@@ -282,7 +284,9 @@ console.log('legacy_packages_api_db_test');
         assert.equal((await use('delete_legacy_package', { no: NO.mcp })).body.deleted, NO.mcp);
         assert.equal((await use('delete_legacy_package', { no: NO.mcp })).isError, true);
       } finally { await client.close(); }
-      assert.equal((await call('GET', '/mcp', KEY.write)).status, 405);
+      assert.equal((await call('GET', '/mcp', KEY.mcp)).status, 405);
+      // 一個請求只能一則：陣列會繞過流量上限，匯入和轉入也會不照順序並行。
+      assert.equal((await call('POST', '/mcp', KEY.mcp, [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }])).body.error.code, -32600);
     });
 
     await check('每次正式寫入、轉入、刪除都留稽核，且不含個資', async () => {
@@ -293,7 +297,7 @@ console.log('legacy_packages_api_db_test');
 
     await check('關掉自動轉入時，正式轉入也停；每晚的全館轉入不受場館參數影響', async () => {
       process.env.YZ_AUTO_TRANSFER = 'off';
-      assert.equal((await call('POST', '/transfer', KEY.write, { dry_run: false })).status, 409);
+      assert.equal((await call('POST', '/transfer', KEY.mcp, { dry_run: false })).status, 409);
       delete process.env.YZ_AUTO_TRANSFER;
       const { runAutoTransfer } = require(path.join(SERVER, 'services/yazhengAutoTransfer'));
       assert.ok((await runAutoTransfer({ dryRun: true, limit: 1000 })).transferred.includes(OTHER_SEQ));
@@ -315,7 +319,7 @@ console.log('legacy_packages_api_db_test');
     await drop(`DELETE FROM students WHERE parent_id = ANY($1::uuid[])`, parentIds);
     await drop(`DELETE FROM parents WHERE id = ANY($1::uuid[])`, parentIds);
     await drop(`DELETE FROM coaches WHERE id::text = $1`, coachId);
-    await drop(`DELETE FROM audit_logs WHERE admin_id = $1`, '整合:測試寫入');
+    await drop(`DELETE FROM audit_logs WHERE admin_id = ANY($1)`, ['整合:測試寫入', '整合:測試 MCP']);
     await drop(`DELETE FROM venues WHERE id = ANY($1)`, createdVenues);
     await pool.end();
   }
