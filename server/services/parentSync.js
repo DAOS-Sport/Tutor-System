@@ -844,6 +844,7 @@ module.exports = {
   upsertLocalParent,
   upsertLocalStudents,
   loadVenuesMap,
+  resolveVenueId: _resolveVenueId,
   loadStudentsByParentPhone,
   loadBoundPhones,
   hardDeleteParentIfSafe,

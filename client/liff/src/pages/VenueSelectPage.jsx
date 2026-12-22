@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { venuesApi } from '../api/venues';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useGuideDemo } from '../utils/guideDemo';
+import { venuesForParent } from '../utils/venueZone.mjs';
 
 export default function VenueSelectPage() {
   const guide = useGuideDemo();
@@ -12,6 +14,8 @@ export default function VenueSelectPage() {
   const isTrial = params.get('trial') === '1'; // 試上流程（/trial 入口）一路帶到報名頁
   const navigate = useNavigate();
   const toast = useToast();
+  const { parent } = useAuth();
+  const homeVenueId = parent?.primary_venue_id;
   const [venues, setVenues] = useState(() => guide?.venue ? [guide.venue] : null);
   const [loadError, setLoadError] = useState(null);
 
@@ -28,7 +32,8 @@ export default function VenueSelectPage() {
       // 只留「該定價區已設定好品項與金額」的場館。沒設定完就出現在選單上，
       // 家長點進去會用抄來的佔位價下單，而且畫面完全正常 —— 那是最難發現的錯。
       // purchasable 是後端算的（該區有啟用中且有價格的課別），前端不自己判斷。
-      .then((d) => alive && setVenues((d || []).filter((v) => v.purchasable !== false)))
+      // 同時只留跟自己館別同一個定價區的場館。
+      .then((d) => alive && setVenues(venuesForParent(d, homeVenueId)))
       .catch(() => {
         if (!alive) return;
         setLoadError('場館清單載入失敗');
@@ -37,7 +42,7 @@ export default function VenueSelectPage() {
     return () => {
       alive = false;
     };
-  }, [toast, guide?.venue]);
+  }, [toast, guide?.venue, homeVenueId]);
 
   if (loadError) {
     return (

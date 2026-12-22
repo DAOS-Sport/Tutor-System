@@ -30,7 +30,7 @@ function toApi(row) {
     account_holder: row.account_holder || '',
     account_number: row.account_number || '',
     // 沒有這個欄位的呼叫端（例如單筆查詢）維持 undefined，前端只在清單頁用它。
-    ...(row.purchasable === undefined ? {} : { purchasable: !!row.purchasable }),
+    ...(row.purchasable === undefined ? {} : { purchasable: !!row.purchasable, pricing_zone_id: row.pricing_zone_id }),
   };
 }
 
@@ -51,7 +51,8 @@ router.get('/', async (_req, res) => {
                  WHERE c.pricing_zone_id = v.pricing_zone_id
                    AND c.is_active = TRUE
                    AND c.base_price > 0
-              ) AS purchasable
+              ) AS purchasable,
+              v.pricing_zone_id
          FROM venues v
          LEFT JOIN admin_venues av ON av.id = v.id
         WHERE v.is_active = TRUE

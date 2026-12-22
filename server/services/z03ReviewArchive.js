@@ -83,9 +83,10 @@ async function load(client, ids, lock = false) {
 }
 function createArchiveService(pool) {
   return {
-    async preview(reason) {
+    // venueRaws：只預覽這些館別原文的記錄；null = 不限。
+    async preview(reason, venueRaws = null) {
       const policy = policyFor(reason);
-      const rows = await load(pool);
+      const rows = (await load(pool)).filter(row => !venueRaws || venueRaws.includes(row.venue_raw));
       const candidates = [], excluded = {};
       for (const row of rows) {
         const check = policy.classify(row);

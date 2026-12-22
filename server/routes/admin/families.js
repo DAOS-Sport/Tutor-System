@@ -169,7 +169,8 @@ router.get('/by-parent/:parentId', async (req, res) => {
 const PHONE_DIGITS_SQL = "regexp_replace(normalize(COALESCE(p.phone, ''), NFKC), '\\D', '', 'g')";
 const PHONE_CANONICAL_SQL = `(CASE WHEN ${PHONE_DIGITS_SQL} LIKE '8869%' THEN '0' || SUBSTRING(${PHONE_DIGITS_SQL} FROM 4) ELSE ${PHONE_DIGITS_SQL} END)`;
 
-async function uniqueParentByPhone(c, rawPhone, { lock = false } = {}) {
+// 別館的家長一律當成查無此人：重複帳號、未綁 LINE、已有家庭等訊息都會透露這個人存在，所以要先過濾。
+async function uniqueParentByPhone(c, req, rawPhone, { lock = false } = {}) {
   const phone = normalizePhone(rawPhone);
   if (!/^09\d{8}$/.test(phone)) {
     throw new familyAdmin.FamilyError('LOOKUP_INPUT_INVALID', '請輸入 09 開頭的 10 碼手機', 400);
@@ -179,8 +180,9 @@ async function uniqueParentByPhone(c, rawPhone, { lock = false } = {}) {
      SELECT p.id, p.name, p.line_uid
        FROM parents p
       WHERE ${PHONE_CANONICAL_SQL} = $1 AND COALESCE(p.is_active, TRUE) = TRUE
+        AND ($2::text[] IS NULL OR p.primary_venue_id = ANY($2::text[]))
       LIMIT 3${lock ? ' FOR UPDATE OF p' : ''}`,
-    [phone]
+    [phone, getScopedVenueIds(req)]
   );
   if (!parents.rowCount) {
     throw new familyAdmin.FamilyError('PARENT_NOT_FOUND', '找不到這支手機的有效家長帳號', 404);
@@ -215,7 +217,7 @@ function rejectExistingMembership(membership) {
 // ── 櫃台加成員前查帳號：唯一正規化手機，姓名不作身分匹配；UID 只由伺服器資料帶出 ──
 router.get('/lookup', async (req, res) => {
   try {
-    const { parent, membership } = await uniqueParentByPhone(pool, req.query.phone);
+    const { parent, membership } = await uniqueParentByPhone(pool, req, req.query.phone);
     rejectExistingMembership(membership);
     res.json({
       found: true, parent_id: parent.id, name: parent.name,
@@ -240,9 +242,10 @@ router.post('/', async (req, res) => {
 
 // 直接添加只接受手機，並在寫入交易內重新查核；lookup 的 parent_id／UID 都不能當提交憑證。
 // parent_id 只保留給成員列表的既有同家庭成員 LINE 重新綁定，不可用來任意指定新成員。
-async function resolveMemberParent(c, body, { familyId, allowRebind = false } = {}) {
+async function resolveMemberParent(c, req, { familyId, allowRebind = false } = {}) {
+  const { body } = req;
   if (body?.phone) {
-    const { parent, membership } = await uniqueParentByPhone(c, body.phone, { lock: true });
+    const { parent, membership } = await uniqueParentByPhone(c, req, body.phone, { lock: true });
     rejectExistingMembership(membership);
     return parent.id;
   }
@@ -269,7 +272,7 @@ async function resolveMemberParent(c, body, { familyId, allowRebind = false } = 
 router.post('/:id/members', async (req, res) => {
   if (!(await familyInScope(req, req.params.id))) return notFound(res);
   await run(res, async (c) => {
-    const parentId = await resolveMemberParent(c, req.body, { familyId: req.params.id, allowRebind: true });
+    const parentId = await resolveMemberParent(c, req, { familyId: req.params.id, allowRebind: true });
     const added = await familyAdmin.addMember(c, {
       familyId: req.params.id, parentId, relationship: req.body?.relationship, actor: actorOf(req),
     });
@@ -317,7 +320,7 @@ router.post('/by-parent/:parentId/members', async (req, res) => {
   if (!(await parentInScope(req, ownerId))) return notFound(res);
   await run(res, async (c) => {
     const familyId = await familyAdmin.familyIdForParent(c, ownerId, { actor: actorOf(req) });
-    const parentId = await resolveMemberParent(c, req.body, { familyId });
+    const parentId = await resolveMemberParent(c, req, { familyId });
     if (parentId === ownerId) throw new familyAdmin.FamilyError('SELF_MEMBER', '不能把這位家長加成自己的家人', 400);
     const added = await familyAdmin.addMember(c, {
       familyId, parentId, relationship: req.body?.relationship || null, actor: actorOf(req),
