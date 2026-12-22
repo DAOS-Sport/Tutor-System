@@ -11,6 +11,7 @@
  */
 const jwt = require('jsonwebtoken');
 const { cleanVenueList } = require('../services/coachVenueScope');
+const { selectedZoneVenueIds } = require('../services/adminZoneScope');
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DEV_FALLBACK_SECRET = '__DEV_ONLY_admin_jwt_fallback__';
@@ -69,7 +70,11 @@ function requireAdminAuth(req, res, next) {
   //
   // 資料庫讀不到時回 503 而不是 401：前端收到 401 會把人登出，
   // 資料庫抖一下就把整間公司踢出去，比讓人稍後重試糟得多。
-  return checkSession(req.adminUser).then((bad) => {
+  return checkSession(req.adminUser).then(async (bad) => {
+    if (bad) return bad;
+    req.adminZoneVenueIds = await selectedZoneVenueIds(req);
+    return null;
+  }).then((bad) => {
     if (bad) return res.status(401).json(bad);
     return next();
   }, (err) => {
@@ -88,11 +93,21 @@ function checkSession(payload) {
  * Task #90：抓「目前 admin user 可見的場館清單」。
  *   - admin            → null（不過濾，全部場館可見）
  *   - manager / staff  → venue_ids 陣列；若無任何場館 → ['__no_venue__']（fail closed）
+ *   - 管理職在左上角選了地區（只在讀取時）→ 縮到那一區的場館，admin 也一樣
  * 呼叫端應用法：
  *   const scope = getScopedVenueIds(req);
  *   if (scope) { args.push(scope); sql += ` AND xxx.venue_id = ANY($n::text[])`; }
  */
 function getScopedVenueIds(req) {
+  const u = req.adminUser;
+  if (!u) return ['__no_venue__'];
+  const zone = req.adminZoneVenueIds;
+  if (zone) return zone.length ? zone : ['__no_venue__'];
+  return getAccountVenueIds(req);
+}
+
+/** 帳號本身的場館權限，不受左上角地區切換影響。用在「這個人有沒有權限」而不是「現在看哪一區」的判斷。 */
+function getAccountVenueIds(req) {
   const u = req.adminUser;
   if (!u) return ['__no_venue__'];
   if (u.role === 'admin') return null;
@@ -102,7 +117,7 @@ function getScopedVenueIds(req) {
 
 /**
  * Task #90：判斷某筆資料的 venue_id 是否在目前 admin user 的可見範圍內。
- *   - admin → 永遠允許
+ *   - admin → 永遠允許（讀取時選了地區則只限那一區）
  *   - manager / staff → 必須落在 venue_ids 內，否則 false
  *   - venueId 為 null / 空 → 視為「未綁定場館」，僅 admin 可操作
  */
@@ -140,5 +155,6 @@ module.exports = {
   assertSecretConfigured,
   getSecret,
   getScopedVenueIds,
+  getAccountVenueIds,
   isVenueInScope,
 };

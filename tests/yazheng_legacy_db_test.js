@@ -28,6 +28,7 @@ let adminId = null; // 測試開始時取一個真實的後台帳號，當建檔
 stub('middlewares/adminAuth', {
   requireAdminAuth: (req, _res, next) => { req.adminUser = { sub: adminId, name: '測試櫃台', role: 'admin' }; next(); },
   getScopedVenueIds: () => null,
+  getAccountVenueIds: () => null,
   isVenueInScope: () => true,
 });
 stub('middlewares/requireResource', { requireResource: () => (_req, _res, next) => next(), requireAnyResource: () => (_req, _res, next) => next() });

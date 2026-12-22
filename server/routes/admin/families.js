@@ -28,7 +28,7 @@
  */
 const express = require('express');
 const { pool } = require('../../models/db');
-const { requireAdminAuth, isVenueInScope, getScopedVenueIds } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, isVenueInScope, getScopedVenueIds, getAccountVenueIds } = require('../../middlewares/adminAuth');
 const { requireResource, requireAction } = require('../../middlewares/requireResource');
 const { adminActorName } = require('../../services/studentAudit');
 const familyAdmin = require('../../services/familyAdmin');
@@ -105,7 +105,7 @@ async function familyManagedElsewhere(req, familyId, db = pool) {
   const r = await db.query(
     `SELECT 1 FROM families f JOIN parents p ON p.id = f.owner_parent_id
       WHERE f.id = $1 AND ${venueOutsideScopeSql('p.primary_venue_id', 2)}`,
-    [familyId, getScopedVenueIds(req)]
+    [familyId, getAccountVenueIds(req)]
   );
   return r.rowCount > 0;
 }
@@ -206,7 +206,7 @@ async function uniqueParentByPhone(c, req, rawPhone, { lock = false } = {}) {
       WHERE ${PHONE_CANONICAL_SQL} = $1 AND COALESCE(p.is_active, TRUE) = TRUE
         AND ($2::text[] IS NULL OR p.primary_venue_id = ANY($2::text[]))
       LIMIT 3${lock ? ' FOR UPDATE OF p' : ''}`,
-    [phone, getScopedVenueIds(req)]
+    [phone, getAccountVenueIds(req)]
   );
   if (!parents.rowCount) {
     throw new familyAdmin.FamilyError('PARENT_NOT_FOUND', '找不到這支手機的有效家長帳號', 404);

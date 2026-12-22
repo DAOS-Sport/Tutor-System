@@ -22,7 +22,7 @@ const { formatPlainDate } = require('../../utils/dateTime');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../../client/shared/studentIdNumber.cjs');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
-const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, getScopedVenueIds, getAccountVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
 const { canUserAccess } = require('../../services/rolePermissions');
@@ -132,7 +132,7 @@ router.get('/', requireAdminAuth, requireAnyResource('customer-parents', 'manual
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const paging = parsePaging(req, { defaultLimit: 500 });
-    const familyScopeParam = args.push(scope);
+    const familyScopeParam = args.push(getAccountVenueIds(req));
     const r = await pool.query(
       // 同樣把寫死的 500 換成可分頁；沒帶參數維持原行為。
       `SELECT ${PARENT_COLS}, COUNT(s.id) AS student_count, ${familySummarySql(familyScopeParam)} AS family
