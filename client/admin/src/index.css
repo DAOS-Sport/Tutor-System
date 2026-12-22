@@ -20,6 +20,14 @@ body {
   color: #1f2937;
 }
 
+/* 捲軸：軌道透明、融入所在區塊的底色，只留一條灰色滑塊。 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: #a3acb9; border-radius: 4px; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: #a3acb9 transparent; }
+}
+
 /* ── 手機字級底線 ─────────────────────────────────────────────
  * 實測 /enrollments 在 375px：可見文字有 80%（1209/1514）是 12px。
  * 全站 text-xs 用了 494 次、text-[11px] 112 次、text-[10px] 55 次，

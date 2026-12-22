@@ -392,7 +392,7 @@ export default function LegacyLookupPage() {
     <div className="-m-4 flex min-h-[calc(100dvh-64px)] flex-col bg-[#f4f6f9] text-[#25344a] md:-m-6">
       {/* Top GPT-style Header */}
       <header className="border-b border-[#e8ecf0] bg-white">
-        <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-3 px-3 py-2.5 md:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 md:px-4">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#193469] text-white shadow-sm">
@@ -455,7 +455,7 @@ export default function LegacyLookupPage() {
       </header>
 
       {/* Main Content */}
-      <div className="mx-auto w-full max-w-[1720px] flex-1 space-y-4 px-3 py-4 md:px-5">
+      <div className="w-full flex-1 space-y-3 p-3 md:px-4">
         {error && (
           <div role="alert" className="rounded-xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-sm text-[#b91c1c]">
             {error}
@@ -468,7 +468,7 @@ export default function LegacyLookupPage() {
         {isAdmin && <ImportPanel onImported={() => refresh(false)} />}
 
         {/* Query Panel (§2) */}
-        <section className="rounded-[14px] border border-[#e8ecf0] bg-white p-4 shadow-sm">
+        <section className="rounded-[14px] border border-[#e8ecf0] bg-white p-3 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="text-[11px] font-bold tracking-wider text-[#147d76]">LEGACY COURSE LOOKUP</div>
@@ -481,7 +481,7 @@ export default function LegacyLookupPage() {
             </span>
           </div>
 
-          <form onSubmit={handleSearchSubmit} className="mt-4">
+          <form onSubmit={handleSearchSubmit} className="mt-3">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_1.15fr_1fr_1.1fr_1fr_auto] lg:items-end">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold text-[#475569]">姓名</span>
@@ -597,7 +597,7 @@ export default function LegacyLookupPage() {
         </section>
 
         {/* Main 7fr : 3fr Split */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(290px,3fr)]">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,7fr)_minmax(290px,3fr)]">
           <div className="min-w-0">
             <TransactionTable
               searchResult={searchResult}
@@ -640,7 +640,7 @@ export default function LegacyLookupPage() {
 
       {/* Footer (§5) */}
       <footer className="mt-auto border-t border-[#e8ecf0] bg-white/80">
-        <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-[11px] text-[#738094] md:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px] text-[#738094] md:px-4">
           <div>● 授權櫃台查詢・僅授權櫃台可更新</div>
           <div>舊課依 Excel 快照・轉移狀態依最近同步資料</div>
         </div>

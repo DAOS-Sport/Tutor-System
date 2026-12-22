@@ -166,7 +166,7 @@ export default function Sidebar({ open = false, onClose }) {
     )}
     <aside
       onClick={() => onClose && onClose()}
-      className={`${open ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex-col overflow-y-auto bg-brand-primary text-white md:static md:z-auto md:flex`}>
+      className={`${open ? 'flex' : 'hidden'} fixed inset-y-0 left-0 z-40 w-64 shrink-0 flex-col bg-brand-primary text-white md:static md:z-auto md:flex`}>
       <div className="flex h-16 items-center justify-center border-b border-white/10 px-4">
         <span className="text-lg font-bold tracking-wide">DAOS 後台</span>
       </div>
