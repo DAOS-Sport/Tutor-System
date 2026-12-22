@@ -55,6 +55,22 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(Z.zoneView([zones[1]], ''), { mode: 'label', zone: '', name: '竹科' });
   assert.deepEqual(Z.zoneView([], ''), { mode: 'none', zone: '', name: '' });
 
+  // 新開的分頁預設第一區（定價區排序最前面，目前是三蘆）；選「全部地區」要記得住，重整不會跳回三蘆。
+  const at = (o) => ({ pathname: '/admin/enrollments', search: '', ...o });
+  assert.equal(Z.pickZone(zones, '', at()), '1');
+  assert.equal(Z.pickZone(zones, '2', at()), '2');
+  assert.equal(Z.pickZone(zones, Z.ALL_ZONES, at()), Z.ALL_ZONES);
+  assert.equal(Z.pickZone(zones, '9', at()), '1', '記住的區已不存在就回到預設');
+  // 通知連結帶著訂單編號開新分頁：先看全部，竹科的單才不會被三蘆濾掉。
+  assert.equal(Z.pickZone(zones, '', at({ search: '?order=1' })), Z.ALL_ZONES);
+  assert.equal(Z.pickZone(zones, '2', at({ search: '?order=1' })), '2');
+  assert.equal(Z.pickZone(zones, '', at({ pathname: '/admin/login', search: '?code=1' })), '1');
+  assert.equal(Z.pickZone([zones[1]], Z.ALL_ZONES, at()), '', '只有一區不用選');
+  assert.equal(Z.pickZone([], '2', at()), '');
+  assert.deepEqual(Z.zoneView(zones, Z.ALL_ZONES), { mode: 'switch', zone: '', name: '全部地區' });
+  assert.equal(h({ zone: Z.ALL_ZONES }), '', '全部地區不帶篩選');
+  assert.equal(Z.contentKey('/enrollments', Z.ALL_ZONES), Z.contentKey('/enrollments', ''), '全部地區不必多載入一次');
+
   // 內容區的重掛鍵：跟著「實際帶出去的地區」走，不等選項載入；不分地區的頁面不重掛，填到一半的表單才不會消失。
   assert.equal(Z.contentKey('/enrollments', '2'), '2');
   assert.equal(Z.contentKey('/enrollments', ''), '');

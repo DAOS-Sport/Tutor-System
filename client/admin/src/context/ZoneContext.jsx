@@ -1,7 +1,10 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { pricingZonesApi } from '../api/pricingZones';
-import { canSwitchZone, readZone, saveZone, zoneView } from '../utils/zoneScope.mjs';
+import { ALL_ZONES, canSwitchZone, pickZone, readZone, saveZone, zoneView } from '../utils/zoneScope.mjs';
+
+// 這個分頁最初打開的網址；登入或換頁後網址會變，所以先記下來。
+const ENTRY = { pathname: window.location.pathname, search: window.location.search };
 
 const ZoneCtx = createContext({ mode: 'none', zone: '', name: '', zones: [], requestZone: '', setZone: () => {} });
 
@@ -24,7 +27,7 @@ export function ZoneProvider({ children }) {
     pricingZonesApi.options().then((list) => {
       if (!alive) return;
       const saved = readZone(sessionStorage, userId);
-      const valid = zoneView(list, saved).zone;
+      const valid = pickZone(list, saved, ENTRY);
       if (valid !== saved) saveZone(sessionStorage, userId, valid);
       setZones(list);
       setZoneState(valid);
@@ -43,7 +46,11 @@ export function ZoneProvider({ children }) {
     zones,
     // 請求實際帶出去的地區。選項還沒載入時 zone 會是空的，內容區要跟著這個值重新載入。
     requestZone: zone,
-    setZone: (next) => { saveZone(sessionStorage, userId, next); setZoneState(next); },
+    setZone: (next) => {
+      const picked = next || ALL_ZONES;
+      saveZone(sessionStorage, userId, picked);
+      setZoneState(picked);
+    },
   }), [zones, zone, userId]);
 
   return <ZoneCtx.Provider value={value}>{children}</ZoneCtx.Provider>;

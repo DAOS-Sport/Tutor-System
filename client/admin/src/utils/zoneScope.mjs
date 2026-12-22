@@ -15,7 +15,11 @@ export function isZonePage(pathname) {
   return ZONE_PAGES.some((page) => p === page || p.startsWith(`${page}/`));
 }
 
-// 記在瀏覽器分頁裡、分帳號存：兩個分頁可以各看一區，從通知連結新開的分頁一律從「全部」開始。
+// 選了「全部地區」也要記下來，才分得出「選了全部」和「還沒選過」。
+export const ALL_ZONES = 'all';
+const filterOf = (zone) => (zone === ALL_ZONES ? '' : zone);
+
+// 記在瀏覽器分頁裡、分帳號存：兩個分頁可以各看一區。
 const keyOf = (userId) => `daos.admin.zone.${userId}`;
 
 export function readZone(storage, userId) {
@@ -29,15 +33,22 @@ export function saveZone(storage, userId, zone) {
   } catch { /* 瀏覽器擋儲存 */ }
 }
 
+/** 這個分頁要用的地區：記住的優先；沒選過就用第一區，但從帶條件的連結（例如通知裡的訂單）進來先看全部。 */
+export function pickZone(zones, saved, entry) {
+  if (zones.length < 2) return '';
+  if (saved === ALL_ZONES || zones.some((z) => String(z.id) === saved)) return saved;
+  return entry.search && isZonePage(entry.pathname) ? ALL_ZONES : String(zones[0].id);
+}
+
 /** 這個請求要帶的地區；空字串＝不帶。 */
 export function zoneHeaderFor({ user, zone, method = 'get', pathname }) {
-  if (!zone || !canSwitchZone(user?.role) || String(method).toLowerCase() !== 'get') return '';
+  if (!filterOf(zone) || !canSwitchZone(user?.role) || String(method).toLowerCase() !== 'get') return '';
   return isZonePage(pathname) ? zone : '';
 }
 
 /** 內容區的重掛鍵：地區一變就重新載入；不分地區的頁面不重掛，填到一半的表單才不會消失。 */
 export function contentKey(pathname, zone) {
-  return isZonePage(pathname) ? zone : '';
+  return isZonePage(pathname) ? filterOf(zone) : '';
 }
 
 /** 切換器的樣子：兩區以上可以切；只有一區顯示名稱；沒有就不顯示。 */
