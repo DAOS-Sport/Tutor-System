@@ -50,6 +50,7 @@ function loadAdminPatch(db, schedule) {
     if (name.endsWith('/adminAuth')) return { requireAdminAuth() {}, isVenueInScope: () => true };
     if (name.endsWith('/requireResource')) return { requireResource: () => () => {} };
     if (name === './_customerShared') return shared;
+    if (name.endsWith('/parentVenueZone')) return require('../services/parentVenueZone');
     if (name.endsWith('/ragicWriteback')) return { scheduleWriteback: schedule };
     throw Error(name);
   } };
