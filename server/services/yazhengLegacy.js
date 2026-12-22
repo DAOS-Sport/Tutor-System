@@ -120,15 +120,27 @@ function view(p, built) {
  *   ALL_BUILT   對到的都已經建過
  *   NOT_FOUND   找不到（發票不在快照、或教練對不上）
  *   SEQS        改打舊單號模式：逐一列出，找不到或已建過的會標出來
+ *
+ * hideOtherZone（非 admin）：課程包有場館、且定價區和訂單場館不同時視同查無；沒填場館的舊包照常。
  */
-async function matchLegacy(db, children, input, { lock = false } = {}) {
+async function matchLegacy(db, children, input, { lock = false, hideOtherZone = false } = {}) {
   const coaches = new Set(children.map((c) => normCoach(c.coach)).filter(Boolean));
   const seqMode = input && input.seqs != null && parseSeqs(input.seqs).length > 0;
+  const orderVenues = [...new Set(children.map((c) => c.venue_id).filter(Boolean))];
+  const zoneSql = hideOtherZone ? ` AND NOT EXISTS (
+    SELECT 1 FROM yz_legacy_package_meta m
+      LEFT JOIN venues pv ON pv.id = m.venue_id
+     CROSS JOIN unnest($2::text[]) AS o(venue_id)
+      LEFT JOIN venues ov ON ov.id = o.venue_id
+     WHERE m.seq = yz_legacy_packages.seq AND COALESCE(m.venue_id, '') <> ''
+       AND pv.pricing_zone_id IS DISTINCT FROM ov.pricing_zone_id)` : '';
+  const zoneArgs = hideOtherZone ? [orderVenues] : [];
   let rows;
   if (seqMode) {
     const seqs = parseSeqs(input.seqs);
     rows = (await db.query(
-      `SELECT * FROM yz_legacy_packages WHERE seq = ANY($1::text[]) ORDER BY seq${lock ? ' FOR UPDATE' : ''}`, [seqs])).rows;
+      `SELECT * FROM yz_legacy_packages WHERE seq = ANY($1::text[])${zoneSql} ORDER BY seq${lock ? ' FOR UPDATE' : ''}`,
+      [seqs, ...zoneArgs])).rows;
     const built = await builtMap(db, seqs);
     const found = new Set(rows.map((r) => r.seq));
     const packages = rows.map((r) => view(r, built));
@@ -144,8 +156,8 @@ async function matchLegacy(db, children, input, { lock = false } = {}) {
   if (!invoice) return { status: 'NOT_FOUND', mode: 'invoice', reason: 'EMPTY', packages: [], selectable: [], ok: false };
   const all = (await db.query(
     `SELECT * FROM yz_legacy_packages
-      WHERE invoice = $1 OR $1 = ANY(invoice_candidates)
-      ORDER BY seq${lock ? ' FOR UPDATE' : ''}`, [invoice])).rows;
+      WHERE (invoice = $1 OR $1 = ANY(invoice_candidates))${zoneSql}
+      ORDER BY seq${lock ? ' FOR UPDATE' : ''}`, [invoice, ...zoneArgs])).rows;
   const sameCoach = all.filter((r) => coaches.has(normCoach(r.coach)));
   if (!sameCoach.length) {
     return {
@@ -178,10 +190,10 @@ async function matchLegacy(db, children, input, { lock = false } = {}) {
  * legacy：{ invoice, seqs?（CHOOSE 時點選的、或改打舊單號模式）, mode? }
  * 回傳 { seqs, match } 或 { error, code }。
  */
-async function resolveForReconcile(db, children, legacy) {
+async function resolveForReconcile(db, children, legacy, { hideOtherZone = false } = {}) {
   const mode = legacy && legacy.mode === 'seqs' ? 'seqs' : 'invoice';
   const picked = parseSeqs(legacy && legacy.seqs);
-  const match = await matchLegacy(db, children, mode === 'seqs' ? { seqs: picked } : { invoice: legacy && legacy.invoice }, { lock: true });
+  const match = await matchLegacy(db, children, mode === 'seqs' ? { seqs: picked } : { invoice: legacy && legacy.invoice }, { lock: true, hideOtherZone });
   if (mode === 'seqs') {
     if (!picked.length) return { error: '請輸入舊單號', code: 'LEGACY_SEQS_REQUIRED' };
     if (match.missing.length) return { error: `快照裡找不到舊單 ${match.missing.join('、')}`, code: 'LEGACY_SEQ_NOT_FOUND' };

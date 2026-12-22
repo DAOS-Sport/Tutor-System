@@ -7,12 +7,15 @@ import CoachCard, { coachCardPrice } from '../components/CoachCard';
 import CoachDetailModal from '../components/CoachDetailModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import PaymentDisclaimerModal from '../components/PaymentDisclaimerModal';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { courseTypeLabel, formatTWD } from '../utils/format';
 import { hasCoursePricing } from '../../../shared/coursePricing';
 import { coachMatchesVenue } from '../utils/venues';
 import { filterCoaches, getTeachingItemOptions } from '../utils/coachFilters.mjs';
 import { useGuideDemo } from '../utils/guideDemo';
+import { coachListErrorMessage } from '../utils/homeVenue.mjs';
+import { venueOutOfParentZone } from '../utils/venueZone.mjs';
 
 const SELECT_CLASS = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 focus:border-brand-teal focus:outline-none';
 
@@ -30,6 +33,8 @@ export default function CoachListPage() {
   const isTrial = params.get('trial') === '1'; // 試上流程（/trial 入口）一路帶到報名頁
   const navigate = useNavigate();
   const toast = useToast();
+  const { parent } = useAuth();
+  const homeVenueId = parent?.primary_venue_id;
 
   const [coaches, setCoaches] = useState(() => guide?.coach ? [guide.coach] : null);
   const [venue, setVenue] = useState(() => guide?.venue || null);
@@ -61,9 +66,14 @@ export default function CoachListPage() {
       coachesApi.list({ venueId }),
       venuesApi.detail(venueId),
       coursesApi.basePrice(courseType, venueId),
+      homeVenueId && homeVenueId !== venueId ? venuesApi.list() : [],
     ])
-      .then(([cs, v, bp]) => {
+      .then(([cs, v, bp, venues]) => {
         if (!alive) return;
+        if (venueOutOfParentZone(venues, venueId, homeVenueId)) {
+          setLoadError('這個場館不在您的館別可報名範圍，請從首頁重新選擇');
+          return;
+        }
         if (!v) {
           setLoadError('找不到此場館');
           return;
@@ -76,15 +86,16 @@ export default function CoachListPage() {
         setBasePrice(bp.original_price);
         setPriceInfo(bp);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!alive) return;
-        setLoadError('教練清單載入失敗');
-        toast.error('教練清單載入失敗');
+        const message = coachListErrorMessage(err);
+        setLoadError(message);
+        toast.error(message);
       });
     return () => {
       alive = false;
     };
-  }, [venueId, courseType, toast, guide?.index]);
+  }, [venueId, courseType, toast, guide?.index, homeVenueId]);
 
   function handleCoachSelect(coach) {
     if (guide) return;
@@ -224,6 +235,7 @@ export default function CoachListPage() {
         return (
           <CoachDetailModal
             coach={detailCoach}
+            venueId={venueId}
             venueNames={venue?.name ? [venue.name] : []}
             priceLabel={total == null ? '價格待確認' : formatTWD(total)}
             priceNote={note}

@@ -64,6 +64,7 @@ export default function EnrollmentPage() {
   const onBootError = useCallback((m) => toast.error(m), [toast]);
   const { bootData, bootError } = useEnrollmentBoot({
     coachId, venueId, courseType, onError: onBootError, demoData: guide?.bootData || null,
+    homeVenueId: parent?.primary_venue_id,
   });
 
   // F-A07 試上開關：此品項未開放試上（trial_enabled=false）→ 隱藏試上入口；

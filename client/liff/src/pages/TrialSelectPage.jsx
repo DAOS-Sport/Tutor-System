@@ -2,23 +2,28 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { courseTypesApi } from '../api/courseTypes';
+import { venuesApi } from '../api/venues';
+import { useAuth } from '../context/AuthContext';
+import { loadHomeVenueScope, listTypesForHome } from '../utils/homeVenue.mjs';
 
 // 試上課程選擇頁：只列「啟用中 AND trial_enabled」品項（F-A07 試上設定），
 // 點選後沿用既有報名鏈路 /venue → /coaches → /enroll，以 ?trial=1 一路帶到報名頁。
 export default function TrialSelectPage() {
   const navigate = useNavigate();
   const [types, setTypes] = useState(null);
+  const { parent } = useAuth();
+  const homeVenueId = parent?.primary_venue_id;
 
   useEffect(() => {
     let alive = true;
-    courseTypesApi
-      .listActive()
+    loadHomeVenueScope(venuesApi.list, homeVenueId)
+      .then((scope) => listTypesForHome(scope, courseTypesApi.listActive))
       .then((d) => alive && setTypes(Array.isArray(d) ? d.filter((t) => t.trial_enabled === true) : []))
       .catch(() => alive && setTypes([]));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [homeVenueId]);
 
   if (!types) return <LoadingSpinner fullPage label="載入試上課程…" />;
 

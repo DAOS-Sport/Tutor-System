@@ -34,6 +34,7 @@ const { requireParent } = require('../middlewares/parentAuth');
 const { checkPolicyAck } = require('../services/policyHandshake');
 const { resolveCurrentUnitPrice, coursePeriodTerms, coursePeriodCount } = require('../services/coursePricing');
 const { getCourseConfig, CourseConfigError } = require('../services/courseConfig');
+const { VENUE_OUT_OF_ZONE, isVenueOpenToParent } = require('../services/parentVenueZone');
 const {
   createCheckoutSession,
   refreshCheckoutTotal,
@@ -299,6 +300,10 @@ router.post('/', async (req, res) => {
         error: '該場館已停用，目前無法接受新報名，請選擇其他場館',
         code: 'VENUE_INACTIVE',
       });
+    }
+    if (!(await isVenueOpenToParent(client, parentRow.id, venueId))) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(VENUE_OUT_OF_ZONE);
     }
     // 讀價一律走 services/courseConfig：場館 → 定價區 → 該區的課別設定。
     // 查不到就丟例外，不會退回別區的設定 —— 分區之後 `WHERE course_type = $1`

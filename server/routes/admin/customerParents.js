@@ -27,6 +27,7 @@ const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../m
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
 const { canUserAccess } = require('../../services/rolePermissions');
 const { parseRocOrIso, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
+const { venueOutsideScopeSql } = require('../../services/parentVenueZone');
 const ragicWriteback = require('../../services/ragicWriteback');
 const ragicWriter = require('../../services/ragicWriter');
 const ragic = require('../../services/ragic');
@@ -40,12 +41,14 @@ const PARENT_COLS = `p.id, p.line_uid, p.phone, p.name, p.gender, p.email,
 
 // 清單「家庭」欄（規格 §7）：擁有者姓名、人數、狀態、這位家長在家庭裡的 LINE 綁定是否有效。
 // 用純量子查詢（不是 JOIN）：清單有 GROUP BY p.id，子查詢只依賴 p 的欄位。
-const FAMILY_SUMMARY_SQL = `(
-  SELECT jsonb_build_object(
+// scopeParam＝場館清單的參數位置（值為 null＝不限）；擁有者在別區場館的家庭只回 managed_elsewhere。
+const familySummarySql = (scopeParam) => `(
+  SELECT CASE WHEN NOT ${venueOutsideScopeSql('op.primary_venue_id', scopeParam)} THEN jsonb_build_object(
            'id', fm.family_id, 'role', fm.role, 'relationship', fm.relationship, 'status', f.status,
            'owner_name', op.name,
            'size', (SELECT COUNT(*) FROM family_members x WHERE x.family_id = fm.family_id AND x.status = 'active'),
            'line_bound', (fm.line_uid IS NOT NULL AND fm.line_uid = p.line_uid))
+         ELSE jsonb_build_object('managed_elsewhere', true) END
     FROM family_members fm
     JOIN families f ON f.id = fm.family_id
     LEFT JOIN parents op ON op.id = f.owner_parent_id
@@ -129,9 +132,10 @@ router.get('/', requireAdminAuth, requireAnyResource('customer-parents', 'manual
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const paging = parsePaging(req, { defaultLimit: 500 });
+    const familyScopeParam = args.push(scope);
     const r = await pool.query(
       // 同樣把寫死的 500 換成可分頁；沒帶參數維持原行為。
-      `SELECT ${PARENT_COLS}, COUNT(s.id) AS student_count, ${FAMILY_SUMMARY_SQL} AS family
+      `SELECT ${PARENT_COLS}, COUNT(s.id) AS student_count, ${familySummarySql(familyScopeParam)} AS family
          FROM parents p
          LEFT JOIN students s ON s.parent_id = p.id
          ${whereSql}

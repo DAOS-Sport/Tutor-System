@@ -10,5 +10,5 @@ const FALLBACK = [
 ];
 
 export const courseTypesApi = {
-  listActive: () => callApi('/courses/types', {}, USE_MOCK ? () => FALLBACK : undefined),
+  listActive: (venueId) => callApi('/courses/types', { params: venueId ? { venue: venueId } : undefined }, USE_MOCK ? () => FALLBACK : undefined),
 };

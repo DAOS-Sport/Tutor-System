@@ -8,7 +8,7 @@
  */
 const express = require('express');
 const { pool } = require('../../models/db');
-const { requireAdminAuth } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, getScopedVenueIds } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定，不再寫死角色清單。
 const { requireResource } = require('../../middlewares/requireResource');
 
@@ -26,7 +26,10 @@ router.get('/', requireAdminAuth, AM, async (req, res) => {
               COALESCE(i.title_overridden, FALSE)   AS title_overridden
          FROM course_type_configs c
     LEFT JOIN admin_course_intros i ON i.course_type = c.course_type
-        ORDER BY c.sort_order, c.course_type`
+        WHERE $1::text[] IS NULL
+           OR c.pricing_zone_id IN (SELECT pricing_zone_id FROM venues WHERE id = ANY($1::text[]))
+        ORDER BY c.sort_order, c.course_type`,
+      [getScopedVenueIds(req)]
     );
     res.json(r.rows);
   } catch (err) {
@@ -48,6 +51,21 @@ router.patch('/:type', requireAdminAuth, AM, async (req, res) => {
       return res.status(400).json({ error: '無效的 course_type' });
     }
     const label = cfg.rows[0].label;
+    // 介紹文案每個課別全系統只有一份：課別在別區也有開時，改了會連別區一起變，只能由管理員改。
+    const scope = getScopedVenueIds(req);
+    if (scope !== null) {
+      const shared = await client.query(
+        `SELECT 1 FROM course_type_configs
+          WHERE course_type = $1
+            AND pricing_zone_id NOT IN (SELECT pricing_zone_id FROM venues
+                                         WHERE id = ANY($2::text[]) AND pricing_zone_id IS NOT NULL) LIMIT 1`,
+        [ct, scope]
+      );
+      if (shared.rowCount) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({ error: '這份課程介紹由多個地區共用，請由管理員修改', code: 'COURSE_INTRO_SHARED' });
+      }
+    }
 
     const p = req.body || {};
     // 長度驗證（與 course_type_configs.label 一致）

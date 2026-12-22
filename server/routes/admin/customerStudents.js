@@ -105,7 +105,7 @@ router.get('/:id', requireAdminAuth, requireResource('customer-students'), async
     }
     const reveal = wantReveal(req);
     if (reveal) auditReveal(req, 'student-detail', 1);
-    const purchases = await loadPurchases(req.params.id);
+    const purchases = await loadPurchases(req.params.id, getScopedVenueIds(req));
     res.json({ ...rowToStudent(r.rows[0], reveal), purchases });
   } catch (err) {
     console.error('[admin/customer-students] get', err);
@@ -136,16 +136,17 @@ router.get('/:id/audit-logs', requireAdminAuth, requireResource('customer-studen
   }
 });
 
-// 購買紀錄查詢（新系統 course_periods）
-async function loadPurchases(studentId) {
+// 購買紀錄查詢（新系統 course_periods）。venueIds 為 null（admin）不過濾，否則只列這些場館的課期。
+async function loadPurchases(studentId, venueIds) {
   const r = await pool.query(
     `SELECT cp.id, cp.course_type, cp.status, cp.total_sessions, cp.used_sessions,
             cp.final_price, cp.period_number, cp.created_at, cp.expires_at, e.enrolled_at
        FROM course_period_enrollments e
        JOIN course_periods cp ON cp.id = e.course_period_id
       WHERE e.student_id = $1
+        AND ($2::text[] IS NULL OR cp.venue_id = ANY($2::text[]))
       ORDER BY cp.created_at DESC`,
-    [studentId]
+    [studentId, venueIds]
   );
   return r.rows.map((p) => ({
     id: p.id,

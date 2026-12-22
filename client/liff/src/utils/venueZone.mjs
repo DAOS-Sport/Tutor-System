@@ -11,3 +11,13 @@ export function venuesForParent(venues, homeVenueId) {
   if (home.pricing_zone_id === null) return [];
   return open.filter((v) => v.pricing_zone_id === home.pricing_zone_id);
 }
+
+/** 網址帶來的場館（舊連結、別人轉傳）是不是跟自己的館別不同區；判斷不了就當作可以。 */
+export function venueOutOfParentZone(venues, venueId, homeVenueId) {
+  if (!homeVenueId || venueId === homeVenueId) return false;
+  const find = (id) => (venues || []).find((v) => v.id === id);
+  const home = find(homeVenueId);
+  const target = find(venueId);
+  if (!home || !target || home.pricing_zone_id === undefined) return false;
+  return home.pricing_zone_id === null || home.pricing_zone_id !== target.pricing_zone_id;
+}

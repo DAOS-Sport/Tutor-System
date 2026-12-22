@@ -18,6 +18,7 @@ import { takeAfterAuth } from '../utils/afterAuth';
 import { isValidTWPhone } from '../utils/format';
 import studentIdNumber from '@student-id-number';
 import { cleanVenueList } from '../utils/venues';
+import { referralVenue } from '../utils/referralVenue.mjs';
 import { USE_MOCK } from '../api/client';
 import ReportIssueButton from '../components/ReportIssueButton';
 import ConfirmModal from '../components/ConfirmModal';
@@ -155,20 +156,27 @@ export default function RegisterPage() {
     navigate(takeAfterAuth('/'), { replace: true });
   }
 
-  // 用推薦的教練解析出有效場館（優先家長慣用場館，否則取教練第一個場館），
+  // 用推薦的教練解析出有效場館（優先家長慣用場館，否則取教練在同一定價區的場館），
   // 組出帶 coach/venue/courseType 的報名頁 URL（推薦折扣 TRIAL50 已停用，僅預帶教練/場館，不再自動套券）。
+  // 教練不在家長館別的定價區任教時，改回自己館別的選教練頁，並附上要提示的文字（notice）。
   const buildRefEnrollUrl = useCallback(async (coachId, preferVenueId) => {
     let venueId = preferVenueId || '';
     try {
-      const cd = await coachesApi.detail(coachId);
-      const vids = cleanVenueList(cd?.venue_ids || cd?.venues || []);
-      if (vids.length && !vids.includes(venueId)) venueId = vids[0];
+      const [cd, vs] = await Promise.all([coachesApi.detail(coachId), venuesApi.list()]);
+      const picked = referralVenue(vs, venueId, cleanVenueList(cd?.venue_ids || cd?.venues || []));
+      if (picked.blocked) {
+        return {
+          url: `/coaches?${new URLSearchParams({ venue: picked.venueId, courseType: '1' })}`,
+          notice: '這位教練不在您的場館授課，請選擇其他教練',
+        };
+      }
+      venueId = picked.venueId;
     } catch { /* 場館解析失敗就沿用 preferVenueId */ }
     const q = new URLSearchParams();
     q.set('coach', coachId);
     if (venueId) q.set('venue', venueId);
     q.set('courseType', '1'); // 體驗課＝一對一
-    return `/enroll?${q.toString()}`;
+    return { url: `/enroll?${q.toString()}` };
   }, []);
 
   // 讀取推薦連結資訊（推薦人 / 教練）— MGM ref_token UI 保留
@@ -192,11 +200,13 @@ export default function RegisterPage() {
       if (!coachId) { navigate('/', { replace: true }); return; } // 推薦連結失效 → 回首頁
       // 推薦折扣（TRIAL50 體驗課 5 折）已停用（2026-07 全站優惠清除）：
       // 受推薦家長仍導向該教練報名頁，但不再自動帶入折價券。
-      const url = await buildRefEnrollUrl(coachId, parent?.primary_venue_id);
-      if (alive) navigate(url, { replace: true });
+      const { url, notice } = await buildRefEnrollUrl(coachId, parent?.primary_venue_id);
+      if (!alive) return;
+      if (notice) toast.warning(notice);
+      navigate(url, { replace: true });
     })();
     return () => { alive = false; };
-  }, [authedParent, refToken, refResolved, refInfo, parent, navigate, buildRefEnrollUrl]);
+  }, [authedParent, refToken, refResolved, refInfo, parent, navigate, buildRefEnrollUrl, toast]);
 
   // 館別（上課場館）清單 — /api/venues 為公開端點，未登入註冊頁也可載入
   const [venues, setVenues] = useState([]);
@@ -353,7 +363,8 @@ export default function RegisterPage() {
           }
           // 推薦註冊成功 → 直接導去帶該教練的報名頁（推薦折扣已停用，僅預帶教練）
           if (refInfo?.coach && r.ref_bound) {
-            const url = await buildRefEnrollUrl(refInfo.coach.id, merged?.primary_venue_id);
+            const { url, notice } = await buildRefEnrollUrl(refInfo.coach.id, merged?.primary_venue_id);
+            if (notice) toast.warning(notice);
             navigate(url, { replace: true });
           } else {
             navigate(takeAfterAuth('/'), { replace: true });
@@ -393,7 +404,8 @@ export default function RegisterPage() {
       if (bindIntent) {
         finishRegistration();
       } else if (refInfo?.coach && created?.ref_bound) {
-        const url = await buildRefEnrollUrl(refInfo.coach.id, parent?.primary_venue_id);
+        const { url, notice } = await buildRefEnrollUrl(refInfo.coach.id, parent?.primary_venue_id);
+        if (notice) toast.warning(notice);
         navigate(url, { replace: true });
       } else {
         finishRegistration();

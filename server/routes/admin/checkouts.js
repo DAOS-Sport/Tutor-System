@@ -300,7 +300,8 @@ router.get('/:checkoutId/legacy-match', requireAdminAuth, AMS, async (req, res) 
     const input = req.query.seqs ? { seqs: String(req.query.seqs) } : { invoice: String(req.query.invoice || '') };
     // v1.1（YZM-08）：一併回傳會被擋的原因（一次 1 期、家長未綁 LINE），櫃台送出前就看得到。
     const blockers = await yzLegacy.reconcileBlockers(pool, rows);
-    res.json({ ...(await yzLegacy.matchLegacy(pool, rows, input)), blockers });
+    const hideOtherZone = getScopedVenueIds(req) !== null;
+    res.json({ ...(await yzLegacy.matchLegacy(pool, rows, input, { hideOtherZone })), blockers });
   } catch (err) {
     console.error('[admin/checkouts legacy-match]', err.message);
     res.status(500).json({ error: '比對失敗' });
@@ -398,7 +399,8 @@ router.post('/:checkoutId/reconcile', requireAdminAuth, AMS, async (req, res) =>
       const legacyInput = body.legacy && typeof body.legacy === 'object'
         ? { ...body.legacy, invoice: invoicePlans[0].invoiceNumber }
         : { invoice: invoicePlans[0].invoiceNumber };
-      const resolved = await yzLegacy.resolveForReconcile(client, children.rows, legacyInput);
+      const resolved = await yzLegacy.resolveForReconcile(client, children.rows, legacyInput,
+        { hideOtherZone: getScopedVenueIds(req) !== null });
       if (resolved.error) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: resolved.error, code: resolved.code });

@@ -3,8 +3,9 @@ import { coachesApi } from '../api/coaches';
 import { coursesApi } from '../api/courses';
 import { hasCoursePricing, hasCoursePeriodBounds, resolvePricingMultiplier } from '../../../shared/coursePricing';
 import { venuesApi } from '../api/venues';
+import { venueOutOfParentZone } from '../utils/venueZone.mjs';
 
-export default function useEnrollmentBoot({ coachId, venueId, courseType, onError, demoData = null }) {
+export default function useEnrollmentBoot({ coachId, venueId, courseType, onError, demoData = null, homeVenueId = null }) {
   const [bootData, setBootData] = useState(() => demoData || null);
   const [bootError, setBootError] = useState(null);
 
@@ -32,9 +33,15 @@ export default function useEnrollmentBoot({ coachId, venueId, courseType, onErro
       // VENUE_REQUIRED，整個報名頁變成「資料載入失敗」。上面早就驗過 venueId
       // 不為空，卻沒有往下傳 —— 這一行漏掉的代價是所有家長都無法報名。
       coursesApi.basePrice(courseType, venueId),
+      homeVenueId && homeVenueId !== venueId ? venuesApi.list() : [],
     ])
-      .then(([coach, venue, bp]) => {
+      .then(([coach, venue, bp, venues]) => {
         if (!alive) return;
+        if (venueOutOfParentZone(venues, venueId, homeVenueId)) {
+          const message = '這個場館不在您的館別可報名範圍，請從首頁重新選擇';
+          setBootData(null); setBootError(message); onError?.(message);
+          return;
+        }
         if (!hasCoursePricing(bp?.original_price, bp?.sessions_per_period) || !hasCoursePeriodBounds(bp?.period_count_min, bp?.period_count_max) || resolvePricingMultiplier(coach?.multiplier, coach?.pricing_multiplier) == null) {
           throw new Error('課程定價資料不完整');
         }
@@ -62,7 +69,7 @@ export default function useEnrollmentBoot({ coachId, venueId, courseType, onErro
     return () => {
       alive = false;
     };
-  }, [coachId, venueId, courseType, onError, demoData]);
+  }, [coachId, venueId, courseType, onError, demoData, homeVenueId]);
 
   return { bootData, bootError };
 }

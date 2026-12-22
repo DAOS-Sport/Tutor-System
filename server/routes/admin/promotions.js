@@ -14,11 +14,14 @@
  *   POST   /api/admin/promotions/:id/approve     （保留但 UI 已不使用）核准 → active
  *   POST   /api/admin/promotions/:id/reject      （保留但 UI 已不使用）拒絕（含 note）
  *   GET    /api/admin/promotions/active          R05 唯讀
+ *
+ * 場館範圍（applicable_venue_ids 空值 = 全部場館）：非 admin 看得到全館或含自己場館的優惠，
+ * 只能新增／異動完全屬於自己場館的優惠。
  */
 const express = require('express');
 const crypto = require('crypto');
 const { pool } = require('../../models/db');
-const { requireAdminAuth } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource, requireAnyResource } = require('../../middlewares/requireResource');
 
@@ -31,6 +34,40 @@ const PROMO_FIELDS = `id, name, description, type, discount_value,
   coupon_code, start_date, end_date, max_uses, current_uses,
   platform_total_period_cap, parent_period_cap, current_period_uses, status, review_note,
   created_by, reviewed_by, reviewed_at, submitted_at, created_at, updated_at`;
+
+const MANAGE_DENIED = '全部場館或含其他場館的優惠只能由管理員修改';
+const VENUE_REQUIRED = '請選擇自己負責的場館';
+
+function canView(req, venueIds) {
+  return !venueIds?.length || venueIds.some((id) => isVenueInScope(req, id));
+}
+
+function canManage(req, venueIds) {
+  if (getScopedVenueIds(req) === null) return true;
+  return Array.isArray(venueIds) && venueIds.length > 0 && venueIds.every((id) => isVenueInScope(req, id));
+}
+
+// 列表用的範圍條件；admin 不加條件。
+function pushScopeFilter(req, where, args) {
+  const scope = getScopedVenueIds(req);
+  if (!scope) return;
+  args.push(scope);
+  where.push(`(COALESCE(cardinality(applicable_venue_ids), 0) = 0
+               OR applicable_venue_ids::text[] && $${args.length}::text[])`);
+}
+
+// 異動前檢查：看不到回 404，看得到但不能改回 403。回傳 true 代表已回應。
+function rejectUnmanageable(req, res, promotion) {
+  if (!promotion || !canView(req, promotion.applicable_venue_ids)) {
+    res.status(404).json({ error: 'not found' });
+    return true;
+  }
+  if (!canManage(req, promotion.applicable_venue_ids)) {
+    res.status(403).json({ error: MANAGE_DENIED });
+    return true;
+  }
+  return false;
+}
 
 function genCouponCode() {
   return crypto.randomBytes(5).toString('hex').toUpperCase(); // 10 chars
@@ -105,6 +142,7 @@ router.get('/', requireResource('promotions'), async (req, res) => {
     const args = [];
     if (status) { args.push(status); where.push(`status = $${args.length}`); }
     if (q) { args.push(`%${q}%`); where.push(`(name ILIKE $${args.length} OR coupon_code ILIKE $${args.length})`); }
+    pushScopeFilter(req, where, args);
     const sql = `SELECT ${PROMO_FIELDS} FROM promotions
                  ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                  ORDER BY created_at DESC LIMIT 200`;
@@ -119,12 +157,18 @@ router.get('/', requireResource('promotions'), async (req, res) => {
 // 優惠設定頁建立優惠時要拿進行中的優惠做重疊偵測。
 router.get('/active', requireAnyResource('promotions-active', 'promotions'), async (req, res) => {
   try {
+    const where = [
+      `status = 'active' AND start_date <= NOW() AND end_date >= NOW()`,
+      `(max_uses IS NULL OR current_uses < max_uses)`,
+      `(platform_total_period_cap IS NULL OR current_period_uses < platform_total_period_cap)`,
+    ];
+    const args = [];
+    pushScopeFilter(req, where, args);
     const r = await pool.query(
       `SELECT ${PROMO_FIELDS} FROM promotions
-        WHERE status = 'active' AND start_date <= NOW() AND end_date >= NOW()
-          AND (max_uses IS NULL OR current_uses < max_uses)
-          AND (platform_total_period_cap IS NULL OR current_period_uses < platform_total_period_cap)
-        ORDER BY end_date ASC`
+        WHERE ${where.join(' AND ')}
+        ORDER BY end_date ASC`,
+      args
     );
     res.json(r.rows);
   } catch (err) {
@@ -153,17 +197,26 @@ router.get('/coach-multipliers', requireAnyResource('promotions', 'course-types'
 router.get('/:id', requireResource('promotions'), async (req, res) => {
   try {
     const r = await pool.query(`SELECT ${PROMO_FIELDS} FROM promotions WHERE id = $1`, [req.params.id]);
-    if (!r.rowCount) return res.status(404).json({ error: 'not found' });
+    if (!r.rowCount || !canView(req, r.rows[0].applicable_venue_ids)) {
+      return res.status(404).json({ error: 'not found' });
+    }
     const audits = await pool.query(
       `SELECT a.action, a.note, a.created_at, u.name AS by_name
          FROM promotion_audit_logs a LEFT JOIN admin_users u ON u.id = a.by_user
         WHERE a.promotion_id = $1 ORDER BY a.created_at DESC LIMIT 50`,
       [req.params.id]
     );
+    // 使用紀錄的場館取自課期／報名單／團購單；非 admin 只算自己場館（對不到場館的不計）。
+    const scope = getScopedVenueIds(req);
     const usage = await pool.query(
-      `SELECT COUNT(*)::int AS used, COALESCE(SUM(discount_amount),0)::int AS total_discount
-         FROM promotion_usages WHERE promotion_id = $1`,
-      [req.params.id]
+      `SELECT COUNT(*)::int AS used, COALESCE(SUM(pu.discount_amount),0)::int AS total_discount
+         FROM promotion_usages pu
+         LEFT JOIN course_periods cp ON cp.id = pu.course_period_id
+         LEFT JOIN admin_enrollments ae ON ae.id = pu.admin_enrollment_id
+         LEFT JOIN group_orders g ON g.id = pu.group_order_id
+        WHERE pu.promotion_id = $1
+          ${scope ? 'AND COALESCE(cp.venue_id, ae.venue_id, g.venue_id) = ANY($2::text[])' : ''}`,
+      scope ? [req.params.id, scope] : [req.params.id]
     );
     res.json({ ...r.rows[0], audit_logs: audits.rows, usage: usage.rows[0] });
   } catch (err) {
@@ -177,6 +230,7 @@ router.post('/', requireResource('promotions'), async (req, res) => {
     const p = req.body || {};
     const errs = validatePayload(p);
     if (errs.length) return res.status(400).json({ error: errs.join('; ') });
+    if (!canManage(req, p.applicable_venue_ids)) return res.status(400).json({ error: VENUE_REQUIRED });
 
     let coupon = p.coupon_code ? String(p.coupon_code).trim().toUpperCase() : null;
     if (p.generate_coupon_code) coupon = genCouponCode();
@@ -217,7 +271,7 @@ router.post('/', requireResource('promotions'), async (req, res) => {
 router.patch('/:id', requireResource('promotions'), async (req, res) => {
   try {
     const cur = await pool.query(`SELECT * FROM promotions WHERE id = $1`, [req.params.id]);
-    if (!cur.rowCount) return res.status(404).json({ error: 'not found' });
+    if (rejectUnmanageable(req, res, cur.rows[0])) return;
     const old = cur.rows[0];
     // 改版：只有 draft 可編輯。active 已上架不可編輯（請刪除後重建）；archived 唯讀。
     const editable = ['draft', 'rejected'];
@@ -227,6 +281,7 @@ router.patch('/:id', requireResource('promotions'), async (req, res) => {
     const p = { ...old, ...req.body };
     const errs = validatePayload(p);
     if (errs.length) return res.status(400).json({ error: errs.join('; ') });
+    if (!canManage(req, p.applicable_venue_ids)) return res.status(400).json({ error: VENUE_REQUIRED });
 
     const r = await pool.query(
       `UPDATE promotions SET
@@ -268,8 +323,8 @@ router.patch('/:id', requireResource('promotions'), async (req, res) => {
 // （FK promotion_usages.promotion_id 為 ON DELETE RESTRICT，已使用者本就無法硬刪。）
 router.delete('/:id', requireResource('promotions'), async (req, res) => {
   try {
-    const cur = await pool.query(`SELECT id FROM promotions WHERE id = $1`, [req.params.id]);
-    if (!cur.rowCount) return res.status(404).json({ error: 'not found' });
+    const cur = await pool.query(`SELECT id, applicable_venue_ids FROM promotions WHERE id = $1`, [req.params.id]);
+    if (rejectUnmanageable(req, res, cur.rows[0])) return;
     const used = await pool.query(
       `SELECT COUNT(*)::int AS used FROM promotion_usages WHERE promotion_id = $1`,
       [req.params.id]
@@ -297,8 +352,8 @@ async function transition(req, res, fromStatuses, toStatus, action) {
   // 那樣有三個問題：管理員在 F-A06 把「優惠活動」開給行政櫃檯之後這五個動作
   // 仍然 403；只看單一 role，身兼數職的人其他身分不算；而且閘門藏在 helper 的
   // 參數裡，掃描工具看不見 —— 漏掉一支也不會有人發現。
-  const cur = await pool.query(`SELECT status FROM promotions WHERE id = $1`, [req.params.id]);
-  if (!cur.rowCount) return res.status(404).json({ error: 'not found' });
+  const cur = await pool.query(`SELECT status, applicable_venue_ids FROM promotions WHERE id = $1`, [req.params.id]);
+  if (rejectUnmanageable(req, res, cur.rows[0])) return;
   if (!fromStatuses.includes(cur.rows[0].status)) {
     return res.status(400).json({ error: `當前狀態 ${cur.rows[0].status} 無法執行 ${action}` });
   }
