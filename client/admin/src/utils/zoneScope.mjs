@@ -35,6 +35,11 @@ export function zoneHeaderFor({ user, zone, method = 'get', pathname }) {
   return isZonePage(pathname) ? zone : '';
 }
 
+/** 內容區的重掛鍵：地區一變就重新載入；不分地區的頁面不重掛，填到一半的表單才不會消失。 */
+export function contentKey(pathname, zone) {
+  return isZonePage(pathname) ? zone : '';
+}
+
 /** 切換器的樣子：兩區以上可以切；只有一區顯示名稱；沒有就不顯示。 */
 export function zoneView(zones, zone) {
   if (!zones.length) return { mode: 'none', zone: '', name: '' };

@@ -6,6 +6,7 @@ import NewVersionBanner from './NewVersionBanner';
 import ChangePasswordModal from './ChangePasswordModal';
 import { useAuth } from '../context/AuthContext';
 import { useZone } from '../context/ZoneContext';
+import { contentKey } from '../utils/zoneScope.mjs';
 import { PageLoading } from '../../../shared/lazyPage.jsx';
 
 // 行政櫃檯（staff）仍用預設帳密登入時，強制引導一次修改帳密；系統管理員絕不觸發。
@@ -16,7 +17,7 @@ function forcedPromptKey(userId) {
 
 export default function AppLayout() {
   const { user, setUser } = useAuth();
-  const { zone } = useZone();
+  const { requestZone } = useZone();
   const [openForcedPwd, setOpenForcedPwd] = useState(false);
   // 手機的選單抽屜。狀態放在這裡而不是 Sidebar 內部，因為 Header 的漢堡鍵
   // 要開它、換頁要關它 —— 三個元件共用同一份狀態。
@@ -43,11 +44,10 @@ export default function AppLayout() {
         <Header onOpenNav={() => setNavOpen(true)} />
         <NewVersionBanner />
         {/* 375px 螢幕上 p-6 兩邊就吃掉 48px。 */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-6">
+        <main key={contentKey(loc.pathname, requestZone)} className="flex-1 overflow-y-auto p-4 md:p-6">
           {/* 頁面是 lazy chunk（#15）：下載中只在內容區顯示載入中，側邊欄與頁首不消失。 */}
           <Suspense fallback={<PageLoading />}>
-            {/* 換地區時整頁重新載入資料，不留上一區的內容。 */}
-            <Outlet key={zone} />
+            <Outlet />
           </Suspense>
         </main>
       </div>

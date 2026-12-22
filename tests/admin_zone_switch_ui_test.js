@@ -54,5 +54,10 @@ const { pathToFileURL } = require('node:url');
   assert.deepEqual(Z.zoneView(zones, '9'), { mode: 'switch', zone: '', name: '全部地區' });
   assert.deepEqual(Z.zoneView([zones[1]], ''), { mode: 'label', zone: '', name: '竹科' });
   assert.deepEqual(Z.zoneView([], ''), { mode: 'none', zone: '', name: '' });
+
+  // 內容區的重掛鍵：跟著「實際帶出去的地區」走，不等選項載入；不分地區的頁面不重掛，填到一半的表單才不會消失。
+  assert.equal(Z.contentKey('/enrollments', '2'), '2');
+  assert.equal(Z.contentKey('/enrollments', ''), '');
+  assert.equal(Z.contentKey('/settings', '2'), '');
   console.log('admin_zone_switch_ui_test PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

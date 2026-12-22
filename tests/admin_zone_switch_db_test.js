@@ -54,6 +54,7 @@ async function inner() {
     '/pricing-zones': 'pricingZones', '/venues': 'venues', '/enrollments': 'enrollments', '/customer-parents': 'customerParents',
     '/customer-students': 'customerStudents', '/checkouts': 'checkouts', '/group-orders': 'groupOrders', '/transfers': 'transfers',
     '/sessions': 'sessions', '/checkins': 'checkins', '/periods': 'periods', '/manual-deductions': 'manualDeductions', '/ragic-z03': 'ragicZ03',
+    '/families': 'families',
   };
   for (const [url, file] of Object.entries(mount)) app.use(url, require(`../server/routes/admin/${file}`));
   const server = app.listen(0, '127.0.0.1');
@@ -82,7 +83,7 @@ async function inner() {
       assert.deepEqual(await names(admin), ['虛構北區', '虛構南區']);
       assert.deepEqual(await names(manager), ['虛構北區', '虛構南區']);
       assert.deepEqual(await names(southManager), ['虛構南區']);
-      assert.equal((await call(staff, '/pricing-zones/options')).status, 403);
+      assert.deepEqual((await call(staff, '/pricing-zones/options')).data, []);
     });
 
     await step('新增一個區並指定場館後，選項自動多一個，選了就生效', async () => {
@@ -126,6 +127,14 @@ async function inner() {
     await step('單筆：別區的看不到，本區的看得到', async () => {
       assert.equal((await call(admin, '/enrollments/ENR-ZN1', south)).status, 403);
       assert.equal((await call(admin, '/enrollments/ENR-ZS1', south)).status, 200);
+    });
+
+    await step('加家人用手機查帳號：照帳號權限，不因為切了地區就說查無', async () => {
+      await pool.query("UPDATE parents SET line_uid = 'U' || repeat('a', 32) WHERE name = '家長ZN1'");
+      const phone = (await pool.query("SELECT phone FROM parents WHERE name = '家長ZN1'")).rows[0].phone;
+      const hit = await call(admin, `/families/lookup?phone=${phone}`, south);
+      assert.equal(hit.status, 200, JSON.stringify(hit.data));
+      assert.equal((await call(southManager, `/families/lookup?phone=${phone}`)).status, 404, '沒權限的主管仍然查不到');
     });
 
     await step('寫入不受切換影響，權限照舊', async () => {

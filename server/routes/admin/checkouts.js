@@ -1,7 +1,7 @@
 const express = require('express');
 const { pool } = require('../../models/db');
 const { parsePaging, pagingSql } = require('../../utils/paging');
-const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, getScopedVenueIds, getAccountVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定，不再寫死角色清單。
 const { requireResource } = require('../../middlewares/requireResource');
 const ragicWriteback = require('../../services/ragicWriteback');
@@ -300,7 +300,7 @@ router.get('/:checkoutId/legacy-match', requireAdminAuth, AMS, async (req, res) 
     const input = req.query.seqs ? { seqs: String(req.query.seqs) } : { invoice: String(req.query.invoice || '') };
     // v1.1（YZM-08）：一併回傳會被擋的原因（一次 1 期、家長未綁 LINE），櫃台送出前就看得到。
     const blockers = await yzLegacy.reconcileBlockers(pool, rows);
-    const hideOtherZone = getScopedVenueIds(req) !== null;
+    const hideOtherZone = getAccountVenueIds(req) !== null;
     res.json({ ...(await yzLegacy.matchLegacy(pool, rows, input, { hideOtherZone })), blockers });
   } catch (err) {
     console.error('[admin/checkouts legacy-match]', err.message);

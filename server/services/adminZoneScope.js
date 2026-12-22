@@ -17,8 +17,9 @@ async function selectedZoneVenueIds(req) {
   return r.rows.map((v) => v.id).filter((id) => ownsVenue(req.adminUser, id));
 }
 
-/** 這個帳號可以切換的地區：有場館、而且至少一館是自己負責的。 */
+/** 這個帳號可以切換的地區：有場館、而且至少一館是自己負責的。非管理職沒有。 */
 async function zoneOptions(user) {
+  if (!ZONE_ROLES.includes(user.role)) return [];
   const r = await pool.query(
     `SELECT z.id, z.name, array_agg(v.id ORDER BY v.id) AS venue_ids
        FROM pricing_zones z JOIN venues v ON v.pricing_zone_id = z.id
@@ -34,4 +35,4 @@ function ownsVenue(user, venueId) {
   return user.role === 'admin' || cleanVenueList(user.venue_ids).includes(venueId);
 }
 
-module.exports = { ZONE_ROLES, selectedZoneVenueIds, zoneOptions };
+module.exports = { selectedZoneVenueIds, zoneOptions };

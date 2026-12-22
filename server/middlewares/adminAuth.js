@@ -103,6 +103,13 @@ function getScopedVenueIds(req) {
   if (!u) return ['__no_venue__'];
   const zone = req.adminZoneVenueIds;
   if (zone) return zone.length ? zone : ['__no_venue__'];
+  return getAccountVenueIds(req);
+}
+
+/** 帳號本身的場館權限，不受左上角地區切換影響。用在「這個人有沒有權限」而不是「現在看哪一區」的判斷。 */
+function getAccountVenueIds(req) {
+  const u = req.adminUser;
+  if (!u) return ['__no_venue__'];
   if (u.role === 'admin') return null;
   const ids = cleanVenueList(u.venue_ids);
   return ids.length ? ids : ['__no_venue__'];
@@ -148,5 +155,6 @@ module.exports = {
   assertSecretConfigured,
   getSecret,
   getScopedVenueIds,
+  getAccountVenueIds,
   isVenueInScope,
 };
