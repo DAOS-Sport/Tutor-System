@@ -18,6 +18,16 @@ function commonPurchasedMultiplier(rows) {
   return values.every((value) => value === values[0]) ? values[0] : null;
 }
 
+// 課期效期（天）。條款：每期自付款日起一年，一次購買多期依期數累加，所以第 n 期＝365×n。
+// 訂單依期數拆成一期一筆（period_count=1），要看 period_number；拆單前的舊訂單一筆多期，看 period_count。
+// 試上的 period_number 是第幾堂，一律 30 天（政策 2026-07-16）。
+function validityDays(enrollment) {
+  if (enrollment.order_kind === 'trial') return '30';
+  const periodNumber = Number(enrollment.period_number) || 1;
+  const periodCount = Number(enrollment.period_count) || 1;
+  return String(365 * (periodNumber + periodCount - 1));
+}
+
 async function getSettings(db = pool) {
   const r = await db.query(`SELECT key, value FROM admin_settings`);
   const out = {};
@@ -150,7 +160,7 @@ async function ensureGroupCoursePeriod(client, enrollment, totalSessions) {
        RETURNING id`,
       [
         enrollment.coach_id, enrollment.venue_id, enrollment.course_type, totalSessions,
-        String(365 * (Number(enrollment.period_count) || 1)),
+        validityDays(enrollment),
         groupOriginalPrice, enrollment.id, groupOrderId, periodNumber, purchasedMultiplier, groupTotalPrice,
       ]
     );
@@ -343,7 +353,7 @@ async function ensureSoloCoursePeriod(client, enrollment, totalSessions, auditAc
          RETURNING id`,
         [
           coachId, enrollment.venue_id, enrollment.course_type, totalSessions,
-          isTrialOrder ? '30' : String(365 * (Number(enrollment.period_count) || 1)),
+          validityDays(enrollment),
           originalSum, finalSum,
           siblingRows[0].id, enrollment.enrollment_batch_id, periodNumber, purchasedMultiplier,
           isTrialOrder,
@@ -359,11 +369,6 @@ async function ensureSoloCoursePeriod(client, enrollment, totalSessions, auditAc
     );
     periodId = exist.rows[0]?.id || null;
     if (!periodId) {
-      // 試上（order_kind='trial'）＝單堂體驗：效期縮短為 30 天（政策 2026-07-16，PRP §8-6a），
-      // 一般報名維持 365 天 × 期數不變。
-      const validityDays = enrollment.order_kind === 'trial'
-        ? '30'
-        : String(365 * (Number(enrollment.period_count) || 1));
       // period_number 必須跟著報名單走。這欄是 NOT NULL DEFAULT 1，漏帶不會報錯，
       // 只會讓第 2 期以後的課期全部被標成「第 1 期」（2026-08-21 盤點：51 筆）。
       // 團報（L188）與兄弟共用（L373）兩條路徑本來就有帶，只有這條單人路徑漏了。
@@ -379,7 +384,7 @@ async function ensureSoloCoursePeriod(client, enrollment, totalSessions, auditAc
          RETURNING id`,
         [
           coachId, enrollment.venue_id, enrollment.course_type, totalSessions,
-          validityDays,
+          validityDays(enrollment),
           Number(enrollment.original_price) || 0, Number(enrollment.final_price) || 0,
           enrollment.id, enrollment.order_kind === 'trial', periodNumber,
           commonPurchasedMultiplier([enrollment]),
