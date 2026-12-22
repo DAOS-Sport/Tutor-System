@@ -137,6 +137,18 @@ async function inner() {
       assert.equal((await call(southManager, `/families/lookup?phone=${phone}`)).status, 404, '沒權限的主管仍然查不到');
     });
 
+    await step('家長清單的家庭欄：照帳號權限，不因為切了地區就說由其他場館管理', async () => {
+      const id = async (name) => (await pool.query('SELECT id FROM parents WHERE name = $1', [name])).rows[0].id;
+      const owner = await id('家長ZN1');
+      const member = await id('家長ZS1');
+      const family = (await pool.query('INSERT INTO families (owner_parent_id) VALUES ($1) RETURNING id', [owner])).rows[0].id;
+      await pool.query("INSERT INTO family_members (family_id, parent_id, role, line_uid) VALUES ($1, $2, 'owner', 'U' || repeat('a', 32)), ($1, $3, 'member', 'U' || repeat('b', 32))", [family, owner, member]);
+      const cell = async (tk, z) => rowsOf(await call(tk, '/customer-parents', z)).find((p) => p.id === member).family;
+      assert.equal((await cell(admin, south)).owner_name, '家長ZN1');
+      assert.equal((await cell(manager, south)).owner_name, '家長ZN1');
+      assert.equal((await cell(southManager)).managed_elsewhere, true, '沒權限的主管照舊看不到');
+    });
+
     await step('寫入不受切換影響，權限照舊', async () => {
       const { requireAdminAuth, getScopedVenueIds } = require('../server/middlewares/adminAuth');
       const probe = async (tk, method) => {
