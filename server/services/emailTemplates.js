@@ -98,7 +98,9 @@ function row(label, value) {
 // parentName 目前刻意不用於稱謂（2026-08-18 owner：一律「親愛的家長」）。
 // 參數保留是因為呼叫端 reconcileNotify.js 仍在傳，且 findParentEmail 的比對
 // 需要它 —— 拿掉會讓那條路徑一起改，為了一句稱謂不值得。
-function reconcileSuccess({ parentName, venueName, orders = [], invoiceNumber, totalAmount, liffUrl, issuedAt,
+const NON_POOL_VENUE_IDS = new Set(['E']);
+
+function reconcileSuccess({ parentName, venueId, venueName, orders = [], invoiceNumber, totalAmount, liffUrl, issuedAt,
                             loginUrl, loginVia = 'liff', loginKeyword = '新家教系統登入',
                             hasInvoiceAttachment = false }) {
   const ctaUrl = loginUrl || liffUrl || '';
@@ -110,11 +112,11 @@ function reconcileSuccess({ parentName, venueName, orders = [], invoiceNumber, t
 
   const subject = `【家教班報名成功通知】夢想體育-${venueName || '—'}（發票號碼：${invoiceNumber || '—'}）`;
   // 信件內文的館別用全名。admin_venues 只存短名（「三重商工」），全名沒有欄位可放，
-  // 由程式固定組出來。啟用中的 5 個場館都是學校泳池，所以這個規則目前成立；
-  // 日後出現非泳池場地時，這裡是唯一要改的地方。
+  // 由程式固定組出來：學校泳池加「游泳池」，竹科（網球）只寫館名。
   //
   // 主旨行刻意維持短名 —— 主旨變長會在手機的信件列表被截斷，發票號碼就看不到了。
-  const venueFullName = venueName ? `夢想體育學院-${venueName}游泳池` : '—';
+  const venueFullName = venueName
+    ? `夢想體育學院-${venueName}${NON_POOL_VENUE_IDS.has(venueId) ? '' : '游泳池'}` : '—';
   // 報名期數＝明細表裡出現的相異期次數，不是訂單筆數。
   // 兄弟姊妹各一列但同屬一筆訂單、同一期，數列會說「2 筆」，與下方明細表的
   // 期數欄對不起來（兩列都寫「第 1 期」）。periodCount 為 0 時退回列數，

@@ -183,6 +183,7 @@ async function enqueueReconcileMailDetailed(client, { refId, orders, invoice, ve
     const email = await findParentEmail(client, parentPhone);
     const built = templates.reconcileSuccess({
       parentName: payload.parentName,
+      venueId: payload.venueId,
       venueName: payload.venueName,
       orders: list,
       invoiceNumber: payload.invoiceNumber,
@@ -221,6 +222,7 @@ async function sendOutboxRow(rowData) {
   const att = await buildAttachments({ invoiceImageUrl: p.invoiceImageUrl, invoiceNumber: p.invoiceNumber });
   const built = templates.reconcileSuccess({
     parentName: p.parentName,
+    venueId: p.venueId,
     venueName: p.venueName,
     orders: p.orders || [],
     invoiceNumber: p.invoiceNumber,

@@ -125,7 +125,9 @@ router.get('/', requireAdminAuth, requireAnyResource('customer-parents', 'manual
     if (venueId)  { args.push(venueId);     where.push(`p.primary_venue_id = $${args.length}`); }
     if (name)     { args.push(`%${name}%`);  where.push(`p.name ILIKE $${args.length}`); }
     if (phone)    { args.push(`%${phone}%`); where.push(`p.phone ILIKE $${args.length}`); }
-    if (identity) { args.push(identity);     where.push(`p.identity = ${args.length}`); }
+    // 資料存「一般身分」、畫面寫「一般身份」，空白也顯示成一般身份：三種視為同一個。
+    if (['一般身份', '一般身分'].includes(identity)) where.push("COALESCE(p.identity, '') IN ('', '一般身份', '一般身分')");
+    else if (identity) { args.push(identity);    where.push(`p.identity = $${args.length}`); }
     // 家庭帳號（規格 §7）：篩選有無家庭
     if (hasFamily === 'yes') where.push(`EXISTS (SELECT 1 FROM family_members fm WHERE fm.parent_id = p.id AND fm.status = 'active')`);
     if (hasFamily === 'no')  where.push(`NOT EXISTS (SELECT 1 FROM family_members fm WHERE fm.parent_id = p.id AND fm.status = 'active')`);
