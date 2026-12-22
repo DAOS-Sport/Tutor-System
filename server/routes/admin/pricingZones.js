@@ -33,7 +33,7 @@
 const express = require('express');
 const { pool } = require('../../models/db');
 const { requireAdminAuth } = require('../../middlewares/adminAuth');
-const { requireResource } = require('../../middlewares/requireResource');
+const { requireResource, requireAnyBackoffice } = require('../../middlewares/requireResource');
 const { listZones } = require('../../services/courseConfig');
 const { zoneOptions } = require('../../services/adminZoneScope');
 
@@ -94,7 +94,7 @@ router.get('/', requireAdminAuth, PAGE, async (req, res) => {
 });
 
 // 切換器每一頁都在，不跟「課程需求管理」的頁面權限；只回這個帳號能切的區的代號與名稱。
-router.get('/options', requireAdminAuth, async (req, res) => {
+router.get('/options', requireAdminAuth, requireAnyBackoffice(), async (req, res) => {
   try {
     res.json(await zoneOptions(req.adminUser));
   } catch (err) {
