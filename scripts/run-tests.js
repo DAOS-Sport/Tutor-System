@@ -324,6 +324,8 @@ const DB = [
   // 沒人選項目的自動建單依場館決定（竹科＝網球）。
   'tests/venue_default_sport_db_test.js',
   'tests/assign_placeholder_period_db_test.js',
+  // 一次購買多期：第 n 期的到期日＝對帳日＋365×n 天（單人、家庭共班、團報）；試上 30 天。
+  'tests/multi_period_expiry_db_test.js',
 ];
 
 /** 漏網檢查：tests/ 與 tests/release/ 的每個 .js 都必須被分層，否則整輪失敗。 */
