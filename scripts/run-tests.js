@@ -80,6 +80,7 @@ const UNIT = [
   'tests/venue_scope_family_cell_test.js',
   'tests/venue_scope_parent_home_ui_test.js',
   'tests/venue_scope_tour_venue_test.js',
+  'tests/admin_zone_switch_ui_test.js',
   // 報名單加項目（游泳／羽球）：匯出欄位與樞紐分欄的鎖定測試（沒有羽球時與加項目之前逐欄一致）。
   'tests/enrollment_sport_test.js',
   // Issue #11：日期邏輯在不同 TZ 子行程下結果必須相同（台北跨日邊界）。
@@ -234,6 +235,7 @@ const UNIT = [
 
 // 需要真實 Postgres。多數含破壞性前置清理，只可對拋棄式測試庫執行。
 const DB = [
+  'tests/admin_zone_switch_db_test.js',
   'tests/venue_scope_routes_db_test.js',
   'tests/venue_scope_promotions_db_test.js',
   'tests/venue_scope_coach_pages_db_test.js',

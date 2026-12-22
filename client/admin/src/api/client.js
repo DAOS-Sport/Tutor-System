@@ -1,6 +1,7 @@
 import { humanizeApiError } from '../../../shared/userMessage.js';
 import axios from 'axios';
 import { rememberReturnTo } from '../utils/returnTo.js';
+import { ZONE_HEADER, readZone, zoneHeaderFor } from '../utils/zoneScope.mjs';
 
 // P0.1 fail-safe：只有明確 VITE_USE_MOCK === 'true' 才啟用 mock。
 // 反轉先前「未設即啟用 mock」的 fail-dangerous 預設，避免正式環境誤用假資料。
@@ -8,12 +9,9 @@ export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 
 const TOKEN_KEY = 'daos.admin.user';
 
-function readToken() {
+function readUser() {
   try {
-    const raw = localStorage.getItem(TOKEN_KEY);
-    if (!raw) return null;
-    const u = JSON.parse(raw);
-    return u && u.token ? u.token : null;
+    return JSON.parse(localStorage.getItem(TOKEN_KEY));
   } catch {
     return null;
   }
@@ -27,10 +25,14 @@ export const http = axios.create({
 
 // 每次呼叫前自動掛 Bearer token（前端 AuthContext 把 user/token 存在 localStorage）
 http.interceptors.request.use((config) => {
-  const token = readToken();
-  if (token) {
+  const user = readUser();
+  if (user?.token) {
     config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
+    config.headers.Authorization = `Bearer ${user.token}`;
+    const zone = zoneHeaderFor({
+      user, zone: readZone(sessionStorage, user.id), method: config.method, pathname: window.location.pathname,
+    });
+    if (zone) config.headers[ZONE_HEADER] = zone;
   }
   // 上傳檔案（FormData）：移除實例預設的 application/json，否則 axios 不會自動補上
   // multipart/form-data 的 boundary，後端 multer 收不到檔案而退「請選擇檔案」（發票上傳）。

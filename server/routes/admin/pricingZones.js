@@ -2,6 +2,7 @@
  * 定價區管理（F-A08）—— 後台「課程需求管理」上方那排分頁的後端。
  *
  *   GET    /api/admin/pricing-zones            → 分頁列（含各區的場館、未分配場館）
+ *   GET    /api/admin/pricing-zones/options    → 左上角「地區」切換的選項（管理職）
  *   POST   /api/admin/pricing-zones            → 新增一區（新區會在下次啟動自動補一套課別起點）
  *   PATCH  /api/admin/pricing-zones/:id        → 改名／一期堂數／期數上下限／停用
  *   PUT    /api/admin/pricing-zones/:id/venues → 設定「哪些場館吃這一區的費率」
@@ -31,9 +32,10 @@
  */
 const express = require('express');
 const { pool } = require('../../models/db');
-const { requireAdminAuth } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, requireAdminRole } = require('../../middlewares/adminAuth');
 const { requireResource } = require('../../middlewares/requireResource');
 const { listZones } = require('../../services/courseConfig');
+const { ZONE_ROLES, zoneOptions } = require('../../services/adminZoneScope');
 
 const router = express.Router();
 // F-A06：定價區是「課程需求管理」這一頁的後端，讀寫都跟著它的權限走。
@@ -88,6 +90,16 @@ router.get('/', requireAdminAuth, PAGE, async (req, res) => {
   } catch (err) {
     console.error('[admin/pricing-zones GET]', err);
     res.status(500).json({ error: '載入定價區失敗' });
+  }
+});
+
+// 切換器每一頁都在，所以跟著「管理職」走，不跟「課程需求管理」的頁面權限；只回代號與名稱。
+router.get('/options', requireAdminAuth, requireAdminRole(...ZONE_ROLES), async (req, res) => {
+  try {
+    res.json(await zoneOptions(req.adminUser));
+  } catch (err) {
+    console.error('[admin/pricing-zones options]', err);
+    res.status(500).json({ error: '載入地區失敗' });
   }
 });
 

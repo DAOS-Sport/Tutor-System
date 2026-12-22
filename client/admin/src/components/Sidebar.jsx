@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { usePermissions } from '../context/PermissionContext';
 import { USE_MOCK } from '../api/client';
+import ZoneSwitcher from './ZoneSwitcher';
 // 能登入後台的角色。與 App.jsx 的 ALL 同一個來源 ——
 // 兩邊各寫一份的話，放寬其中一邊（例如開放救生員）另一邊就會落後，
 // 症狀是「路由進得去但選單沒有入口」，而那不會有人回報成 bug。
@@ -169,6 +170,7 @@ export default function Sidebar({ open = false, onClose }) {
       <div className="flex h-16 items-center justify-center border-b border-white/10 px-4">
         <span className="text-lg font-bold tracking-wide">DAOS 後台</span>
       </div>
+      <ZoneSwitcher />
       <nav className="flex-1 overflow-y-auto px-3 py-4">
         {NAV_GROUPS.map((group) => {
           const visible = group.items.filter((it) => canSee(it, role, allowed, can));

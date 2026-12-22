@@ -9,6 +9,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 // 必須在 AuthProvider 內側：它要先知道有沒有登入、是什麼角色。
 import { PermissionProvider } from './context/PermissionContext';
+import { ZoneProvider } from './context/ZoneContext';
 import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -18,7 +19,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <AuthProvider>
           <ToastProvider>
             <PermissionProvider>
-            <App />
+              <ZoneProvider>
+                <App />
+              </ZoneProvider>
             </PermissionProvider>
           </ToastProvider>
         </AuthProvider>

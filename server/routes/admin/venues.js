@@ -61,8 +61,10 @@ router.get('/', requireAdminAuth, requireAnyBackoffice(), async (req, res) => {
     // FR01 requests active options; the venue settings page still lists disabled venues.
     const activeFilter = req.query.activeOnly === '1' ? ' WHERE is_active = TRUE' : '';
     const r = await pool.query(`SELECT * FROM admin_venues${activeFilter} ORDER BY id`);
+    const zone = req.adminZoneVenueIds;
+    const rows = zone ? r.rows.filter((v) => zone.includes(v.id)) : r.rows;
     const isAdmin = req.adminUser?.role === 'admin';
-    res.json(r.rows.map(isAdmin ? rowToVenueFull : rowToVenuePublic));
+    res.json(rows.map(isAdmin ? rowToVenueFull : rowToVenuePublic));
   } catch (err) {
     console.error('[admin/venues]', err);
     res.status(500).json({ error: 'list venues failed' });
