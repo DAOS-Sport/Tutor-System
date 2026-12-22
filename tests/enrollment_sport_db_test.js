@@ -286,6 +286,7 @@ async function inner() {
          VALUES ('S9105', '虛構羽球教練二', '0911000105', TRUE, 1.00, ARRAY['羽球', '網球']) RETURNING id`);
       coaches.second = { id: second.rows[0].id, name: '虛構羽球教練二' };
       await insert('BF-B4', 'second', '游泳'); // 要改
+      await insert('BF-T1', 'second', '網球'); // 已經是網球：不動
 
       const snapshot = async () => (await pool.query(
         `SELECT id, to_jsonb(ae) - 'sport' AS rest, sport FROM admin_enrollments ae ORDER BY id`)).rows;

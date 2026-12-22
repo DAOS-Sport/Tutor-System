@@ -6,7 +6,7 @@
  * 規則：教練的教學項目（coaches.teaching_items）含「羽球」且不含「游泳」→ 該教練的報名單設為羽球；
  *       其餘一律不動（沒有 coach_id 對不到教練的單、教練兩個項目都教的單，都留在預設的游泳）。
  * 只動 sport 這一欄，不碰 updated_at 或其他欄位。
- * 冪等：只挑「現在還不是羽球」的單，所以 apply 之後重跑是 0 筆。
+ * 冪等：只挑「現在是預設游泳」的單，所以 apply 之後重跑是 0 筆；已經是羽球或網球的單不動。
  *
  * 用法（只用 DATABASE_URL，由人在開發區或正式區手動執行）：
  *   node scripts/backfill-enrollment-sport.js            # dry-run，只印會改幾筆
@@ -42,7 +42,7 @@ async function main() {
     `SELECT COUNT(*)::int AS n, COUNT(DISTINCT ae.coach_id)::int AS coaches
        FROM admin_enrollments ae
        JOIN coaches c ON ${BADMINTON_ONLY_COACH_SQL}
-      WHERE ae.sport IS DISTINCT FROM $1`,
+      WHERE ae.sport = $2`,
     [SPORT_BADMINTON, SPORT_SWIM]
   );
   const { n, coaches } = candidates.rows[0];
@@ -62,7 +62,7 @@ async function main() {
         SET sport = $1
        FROM coaches c
       WHERE ${BADMINTON_ONLY_COACH_SQL}
-        AND ae.sport IS DISTINCT FROM $1`,
+        AND ae.sport = $2`,
     [SPORT_BADMINTON, SPORT_SWIM]
   );
   console.log(`已寫入：${updated.rowCount} 筆。`);
