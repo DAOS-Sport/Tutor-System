@@ -139,6 +139,13 @@ async function inner() {
       const r = await call(east, 'GET', `/customer-parents?identity=${encodeURIComponent('虛構身份')}`);
       assert.equal(r.status, 200, JSON.stringify(r.data));
       assert.deepEqual(r.data.map((p) => p.name), ['虛構東家長']);
+      const others = (await call(east, 'GET', '/customer-parents')).data.filter((p) => p.name !== '虛構東家長');
+      assert.ok(others.length >= 1);
+      for (const saved of ['一般身分', '一般身份', '', null]) {
+        await pool.query('UPDATE parents SET identity = $1 WHERE id = ANY($2::uuid[])', [saved, others.map((p) => p.id)]);
+        const general = await call(east, 'GET', `/customer-parents?identity=${encodeURIComponent('一般身份')}`);
+        assert.equal(general.data.length, others.length, `資料存成「${saved}」時，選一般身份也要列出來`);
+      }
     });
     await parent('虛構西未綁', '0900000404', 'ZV2', null);
     await parent('虛構無館別', '0900000405', null, uid(5));
