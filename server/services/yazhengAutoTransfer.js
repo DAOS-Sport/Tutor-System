@@ -12,6 +12,7 @@
 const { pool } = require('../models/db');
 const { builtMap, normCoach, LEGACY_PAYMENT_METHOD } = require('./yazhengLegacy');
 const { parentIdsFor } = require('./familyScope');
+const { defaultSportForVenue } = require('../constants/sports');
 
 const JOB = 'yazheng_auto_transfer';
 const EXT_PREFIX = 'ABLEPOS:';
@@ -167,12 +168,12 @@ async function transferFamily(db, phone, seqs, ref, out, budget) {
          (id, parent_name, parent_phone, students, student_ids, coach, coach_id, venue_id, course_type,
           original_price, final_price, status, submitted_at, total_sessions, used_sessions,
           created_at, updated_at, notes, external_order_no, purchased_pricing_multiplier,
-          period_count, period_number, order_kind)
+          period_count, period_number, order_kind, sport)
        VALUES ($1,$2,$3,$4::text[],$5::uuid[],$6,$7,$8,$9,0,0,'confirmed',$10::timestamptz,$11,0,
-               $10::timestamptz,NOW(),$12,$13,$14,1,1,'standard')`,
+               $10::timestamptz,NOW(),$12,$13,$14,1,1,'standard',$15)`,
       [orderId, parent.name, parent.phone, roster.map((s) => s.name), roster.map((s) => s.id),
         v.coach.name, v.coach.id, pkg.venue_id, Number(pkg.course_type), purchasedAt, v.total,
-        notes, EXT_PREFIX + seq, mult]);
+        notes, EXT_PREFIX + seq, mult, defaultSportForVenue(pkg.venue_id)]);
     const period = (await db.query(
       `INSERT INTO course_periods
          (coach_id, venue_id, course_type, total_sessions, used_sessions, expires_at, original_price, final_price,

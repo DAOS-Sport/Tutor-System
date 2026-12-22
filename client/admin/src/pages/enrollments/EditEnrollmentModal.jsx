@@ -273,7 +273,7 @@ export default function EditEnrollmentModal({ enrollment, onClose, onSaved }) {
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <Field label="項目" hint="核算教練費時用來分開對照游泳與羽球">
+              <Field label="項目" hint="核算教練費時用來分開對照各項目">
                 <Select value={sport} onChange={setSport}>
                   {SPORTS.map((name) => <option key={name} value={name}>{name}</option>)}
                 </Select>

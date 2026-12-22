@@ -290,14 +290,17 @@ async function ensureSchema() {
   await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS student_ids UUID[]`);
   // F-R01：保存實際下單時使用的教練定價係數；舊單不猜值，維持 NULL。
   await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS purchased_pricing_multiplier NUMERIC(5,2)`);
-  // 報名項目（游泳／羽球）：F-R01 匯出要把兩個項目分開對照，教練費由核算人員在系統外算。
-  // 放在報名單、不放教練身上（同一位教練可能兩個項目都教）；舊單與沒帶項目的新單一律是游泳。
+  // 報名項目（游泳／羽球／網球）：F-R01 匯出要把各項目分開對照，教練費由核算人員在系統外算。
+  // 放在報名單、不放教練身上（同一位教練可能不只教一項）；舊單與沒帶項目的新單一律是游泳。
+  // 清單增加項目時，舊約束少了新項目就換成新的；已經齊全則不動。
   await pool.query(`ALTER TABLE admin_enrollments ADD COLUMN IF NOT EXISTS sport TEXT NOT NULL DEFAULT '${DEFAULT_SPORT}'`);
   await pool.query(`
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint
                       WHERE conname = 'admin_enrollments_sport_check'
-                        AND conrelid = 'admin_enrollments'::regclass) THEN
+                        AND conrelid = 'admin_enrollments'::regclass
+                        AND ${SPORTS.map((s) => `strpos(pg_get_constraintdef(oid), '${s}') > 0`).join(' AND ')}) THEN
+        ALTER TABLE admin_enrollments DROP CONSTRAINT IF EXISTS admin_enrollments_sport_check;
         ALTER TABLE admin_enrollments ADD CONSTRAINT admin_enrollments_sport_check
           CHECK (sport IN (${SPORTS.map((s) => `'${s}'`).join(', ')}));
       END IF;

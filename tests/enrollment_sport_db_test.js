@@ -82,7 +82,7 @@ async function inner() {
 
   try {
     // ── 遷移 ────────────────────────────────────────────────
-    await step('欄位：sport TEXT NOT NULL DEFAULT 游泳；CHECK 擋掉游泳／羽球以外的值', async () => {
+    await step('欄位：sport TEXT NOT NULL DEFAULT 游泳；CHECK 擋掉清單以外的值', async () => {
       const col = (await pool.query(
         `SELECT data_type, is_nullable, column_default FROM information_schema.columns
           WHERE table_name = 'admin_enrollments' AND column_name = 'sport'`)).rows[0];
@@ -90,9 +90,25 @@ async function inner() {
       assert.equal(col.is_nullable, 'NO');
       assert.match(col.column_default, /游泳/);
       await assert.rejects(
-        pool.query(`UPDATE admin_enrollments SET sport = '網球' WHERE id = (SELECT id FROM admin_enrollments LIMIT 1)`),
+        pool.query(`UPDATE admin_enrollments SET sport = '籃球' WHERE id = (SELECT id FROM admin_enrollments LIMIT 1)`),
         (err) => err.code === '23514' && /admin_enrollments_sport_check/.test(err.message),
-        '網球必須被 CHECK 擋下');
+        '籃球必須被 CHECK 擋下');
+    });
+
+    await step('正式庫現況（CHECK 只收游泳／羽球）：bootstrap 放寬成也收網球，不動資料；再跑一次不重建', async () => {
+      const rows = async () => (await pool.query(`SELECT to_jsonb(ae) AS r FROM admin_enrollments ae ORDER BY id`)).rows;
+      const check = async () => (await pool.query(
+        `SELECT oid::text, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'admin_enrollments_sport_check'`)).rows;
+      const before = await rows();
+      await pool.query(`ALTER TABLE admin_enrollments DROP CONSTRAINT admin_enrollments_sport_check`);
+      await pool.query(`ALTER TABLE admin_enrollments ADD CONSTRAINT admin_enrollments_sport_check CHECK (sport IN ('游泳', '羽球'))`);
+      await adminBootstrap.bootstrap();
+      const widened = await check();
+      assert.equal(widened.length, 1);
+      for (const name of ['游泳', '羽球', '網球']) assert.ok(widened[0].def.includes(name), widened[0].def);
+      assert.deepEqual(await rows(), before);
+      await adminBootstrap.bootstrap();
+      assert.deepEqual(await check(), widened, '第二次開機不該再重建約束');
     });
 
     await step('舊庫沒有這欄：bootstrap 補欄，既有報名單全部是游泳；再跑一次不重複、不改值', async () => {
@@ -132,11 +148,21 @@ async function inner() {
       assert.equal(detail.data.sport, '羽球');
     });
 
+    await step('POST 帶網球 → 網球；清單 ?sport=網球 篩得出來', async () => {
+      const res = await call('POST', '/api/admin/enrollments', enrollmentBody(7, coaches.none, { sport: '網球' }));
+      assert.equal(res.status, 201, JSON.stringify(res.data));
+      const rows = await idByPhone(7);
+      assert.deepEqual(rows.map((r) => r.sport), ['網球']);
+      const list = await call('GET', '/api/admin/enrollments?sport=' + encodeURIComponent('網球'));
+      assert.equal(list.status, 200);
+      assert.deepEqual((list.data.items || list.data).map((r) => r.id), rows.map((r) => r.id));
+    });
+
     await step('POST 帶不認得的項目 → 400 SPORT_INVALID，不建單', async () => {
-      const res = await call('POST', '/api/admin/enrollments', enrollmentBody(3, coaches.swim, { sport: '網球' }));
+      const res = await call('POST', '/api/admin/enrollments', enrollmentBody(3, coaches.swim, { sport: '籃球' }));
       assert.equal(res.status, 400);
       assert.equal(res.data.code, 'SPORT_INVALID');
-      assert.match(res.data.error, /游泳/);
+      assert.match(res.data.error, /游泳.*羽球.*網球/);
       assert.deepEqual(await idByPhone(3), []);
     });
 
@@ -147,8 +173,9 @@ async function inner() {
       const swim = (await call('GET', '/api/admin/enrollments?sport=' + encodeURIComponent('游泳'))).data;
       assert.ok(badminton.length >= 1 && badminton.every((r) => r.sport === '羽球'));
       assert.ok(swim.length >= 1 && swim.every((r) => r.sport === '游泳'));
-      assert.equal(all.length, badminton.length + swim.length, '兩個項目合起來＝全部');
-      assert.ok(all.every((r) => r.sport === '游泳' || r.sport === '羽球'));
+      const tennis = (await call('GET', '/api/admin/enrollments?sport=' + encodeURIComponent('網球'))).data;
+      assert.equal(all.length, badminton.length + swim.length + tennis.length, '各項目合起來＝全部');
+      assert.ok(all.every((r) => ['游泳', '羽球', '網球'].includes(r.sport)));
     });
 
     // ── PATCH 改項目＋稽核 ───────────────────────────────────
@@ -177,7 +204,7 @@ async function inner() {
       assert.equal((await call('PATCH', '/api/admin/enrollments/' + id, { sport: '羽球' })).status, 200);
       assert.equal((await call('PATCH', '/api/admin/enrollments/' + id, { notes: '只改備註' })).status, 200);
       assert.equal(await count(), 1, '同值與沒帶都不再記一筆');
-      const bad = await call('PATCH', '/api/admin/enrollments/' + id, { sport: '網球' });
+      const bad = await call('PATCH', '/api/admin/enrollments/' + id, { sport: '籃球' });
       assert.equal(bad.status, 400);
       assert.equal(bad.data.code, 'SPORT_INVALID');
       assert.equal((await pool.query(`SELECT sport FROM admin_enrollments WHERE id = $1`, [id])).rows[0].sport, '羽球');
@@ -225,7 +252,7 @@ async function inner() {
       assert.deepEqual(badminton.map((l) => l.id), [seeded.badminton]);
       const swim = await only('游泳');
       assert.deepEqual(swim.map((l) => l.id).sort(), [seeded.swim, seeded.orphan, 'sport-demo-legacy'].sort());
-      assert.deepEqual(await only('網球'), [], '不認得的項目就是沒有符合的課堂');
+      assert.deepEqual(await only('籃球'), [], '不認得的項目就是沒有符合的課堂');
     });
 
     // ── /staff/coaches 帶教學項目 ───────────────────────────

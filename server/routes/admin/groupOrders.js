@@ -25,6 +25,7 @@ const {
   evaluateSubmitReadiness, markSubmitted, notifyGroupSubmitted, requiredGroupSize,
 } = require('../../services/groupOrderSubmit');
 const line = require('../../services/line');
+const { defaultSportForVenue } = require('../../constants/sports');
 const promotions = require('../../services/promotions');
 const { resolveUnitPrice } = require('../../services/coursePricing');
 const { getCourseConfig, CourseConfigError } = require('../../services/courseConfig');
@@ -572,13 +573,14 @@ router.post('/:id/approve', requireAdminAuth, AMS, async (req, res) => {
              (id, parent_name, parent_phone, students, coach, coach_id, venue_id, course_type,
               original_price, final_price, transfer_last_5, payment_proof_url, status, submitted_at,
               group_order_id, is_group_shared, period_count, period_number, enrollment_batch_id, checkout_id, carrier, tax_id,
-              purchased_pricing_multiplier, total_sessions)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending_payment',NOW(),$13,TRUE,1,$14,$15,$16,$17,$18,$19,$20)`,
+              purchased_pricing_multiplier, total_sessions, sport)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending_payment',NOW(),$13,TRUE,1,$14,$15,$16,$17,$18,$19,$20,$21)`,
           [
             eid, m.parent_name, m.parent_phone, names, coachName, order.coach_id,
             order.venue_id, order.course_type, rowOriginal, rowFinal, m.transfer_last_5 || null, proofByMemberId.get(m.id) || null,
             order.id, j, memberBatchId, checkout.checkoutId, m.carrier || null, m.tax_id || null,
             Number.isFinite(purchasedMultiplier) && purchasedMultiplier > 0 ? purchasedMultiplier : null, purchasedSessions,
+            defaultSportForVenue(order.venue_id),
           ]
         );
         await client.query(
