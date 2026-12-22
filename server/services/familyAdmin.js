@@ -19,6 +19,7 @@ const { relationshipLabel, isRelationship, resolveDuplicate, ownerParentFor, nam
 const { writeStudentAudit } = require('./studentAudit');
 const { normalizePhone } = require('./identityNormalizer');
 const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
+const { venueOutsideScopeSql } = require('./parentVenueZone');
 const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 class FamilyError extends Error {
@@ -467,7 +468,7 @@ async function applySuggestion(c, { studentAId, studentBId, memberRelationship, 
 }
 
 // 第二階段：櫃台先登記家人的手機，對方註冊後自動加入（註冊仍照常要填孩子，重複依 §9 處理）
-// scope＝操作者的場館清單（null＝不限）。範圍外的帳號一律當成尚未註冊；範圍外家庭已登記且未過期的手機不改掛。
+// scope＝操作者的場館清單（null＝不限）。別區的帳號一律當成尚未註冊；別區家庭已登記且未過期的手機不改掛。
 async function addPendingMember(c, { familyId, phone, relationship, actor, scope = null }) {
   requireRelationship(relationship);
   const family = await lockFamily(c, familyId);
@@ -476,7 +477,7 @@ async function addPendingMember(c, { familyId, phone, relationship, actor, scope
   if (!/^09\d{8}$/.test(canonical)) throw new FamilyError('PHONE_INVALID', '請輸入 09 開頭的 10 碼手機', 400);
   const existing = await c.query(
     `SELECT id FROM parents WHERE phone = $1 AND COALESCE(is_active, TRUE) = TRUE
-        AND ($2::text[] IS NULL OR primary_venue_id = ANY($2::text[])) LIMIT 1`,
+        AND NOT ${venueOutsideScopeSql('primary_venue_id', 2)} LIMIT 1`,
     [canonical, scope]
   );
   if (existing.rowCount) throw new FamilyError('PARENT_EXISTS', '這支手機已經註冊過，請直接用「加入成員」', 409);
@@ -488,11 +489,11 @@ async function addPendingMember(c, { familyId, phone, relationship, actor, scope
                    created_by = EXCLUDED.created_by, created_at = NOW(), expires_at = NOW() + INTERVAL '30 days'
        WHERE $5::text[] IS NULL OR family_pending_members.expires_at <= NOW() OR EXISTS (
          SELECT 1 FROM families f JOIN parents p ON p.id = f.owner_parent_id
-          WHERE f.id = family_pending_members.family_id AND p.primary_venue_id = ANY($5::text[]))
+          WHERE f.id = family_pending_members.family_id AND NOT ${venueOutsideScopeSql('p.primary_venue_id', 5)})
      RETURNING *`,
     [familyId, canonical, relationship, actor, scope]
   );
-  // 沒回傳列＝撞到範圍外家庭仍有效的登記（條件在鎖住該列後判斷，併發也成立）
+  // 沒回傳列＝撞到別區家庭仍有效的登記（條件在鎖住該列後判斷，併發也成立）
   if (!r.rowCount) throw new FamilyError('PENDING_UNAVAILABLE', '這支手機目前不能預先登記，請聯絡管理員', 409);
   await audit(c, familyId, 'pending_member_added', actor, null, { phone_tail: canonical.slice(-4), relationship });
   return { result: r.rows[0], notices: [] };

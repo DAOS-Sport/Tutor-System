@@ -147,20 +147,20 @@ async function inner() {
     const studentId = (await pool.query(
       `INSERT INTO students (parent_id, name) VALUES ($1, '虛構學員') RETURNING id`, [parentId])).rows[0].id;
     const periodIds = {};
-    for (const venue of ['ZB', 'ZE']) {
+    for (const venue of ['ZB', 'ZK', 'ZE']) {
       periodIds[venue] = (await pool.query(
         `INSERT INTO course_periods (coach_id, venue_id, course_type, total_sessions, expires_at, original_price, final_price, status)
          VALUES ($1, $2, 1, 6, CURRENT_DATE + 30, 0, 0, 'active') RETURNING id`, [coachNorth, venue])).rows[0].id;
       await pool.query('INSERT INTO course_period_enrollments (course_period_id, student_id) VALUES ($1, $2)', [periodIds[venue], studentId]);
     }
 
-    await step('學員購買紀錄：非 admin 只列自己場館的課期', async () => {
+    await step('學員購買紀錄：別區的課期不列；同區別館、admin 照常', async () => {
       const ids = async (tk) => {
         const r = await call(tk, 'GET', `/students/${studentId}`);
         assert.equal(r.status, 200, JSON.stringify(r.data));
         return r.data.purchases.map((p) => p.id).filter((id) => Object.values(periodIds).includes(id)).sort();
       };
-      assert.deepEqual(await ids(north), [periodIds.ZB]);
+      assert.deepEqual(await ids(north), [periodIds.ZB, periodIds.ZK].sort());
       assert.deepEqual(await ids(admin), Object.values(periodIds).sort());
     });
 

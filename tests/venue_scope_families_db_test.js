@@ -160,6 +160,20 @@ async function inner() {
       assert.equal((await pendingOf('0900000611'))[0].family_id, eastFamily);
     });
 
+    await step('預先登記：同區別館已註冊的手機回 PARENT_EXISTS；同區別館家庭登記過的手機可改掛', async () => {
+      const east3 = token('staff', ['ZV1', 'ZV3']);
+      const [owner3, member3, spare3] = [
+        await parent('虛構東二戶長', 'ZV3'), await parent('虛構東二成員', 'ZV3'), await parent('虛構東二備用', 'ZV3')];
+      const family3 = await family(owner3, member3);
+      const exists = await addPending(east, eastFamily, spare3.phone);
+      assert.equal(exists.status, 409, JSON.stringify(exists.data));
+      assert.equal(exists.data.code, 'PARENT_EXISTS');
+      assert.equal((await addPending(east3, family3, '0900000631')).status, 200);
+      const moved = await addPending(east, eastFamily, '0900000631');
+      assert.equal(moved.status, 200, JSON.stringify(moved.data));
+      assert.equal((await pendingOf('0900000631'))[0].family_id, eastFamily);
+    });
+
     await step('預先登記：另一筆交易同時登記別館家庭，後到的仍回 409', async () => {
       const other = await pool.connect();
       try {

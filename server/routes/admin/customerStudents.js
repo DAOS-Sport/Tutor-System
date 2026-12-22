@@ -20,6 +20,7 @@ const { parsePaging, pagingSql } = require('../../utils/paging');
 const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource } = require('../../middlewares/requireResource');
+const { venueOutsideScopeSql } = require('../../services/parentVenueZone');
 const { parseRocOrIso, courseTypeLabel, maskId, readEditedStudentId, maskBlood, looksMasked, wantReveal, auditReveal, diffChanges, writeStudentAudit, adminActorName } = require('./_customerShared');
 const ragicWriteback = require('../../services/ragicWriteback');
 
@@ -136,7 +137,7 @@ router.get('/:id/audit-logs', requireAdminAuth, requireResource('customer-studen
   }
 });
 
-// 購買紀錄查詢（新系統 course_periods）。venueIds 為 null（admin）不過濾，否則只列這些場館的課期。
+// 購買紀錄查詢（新系統 course_periods）。venueIds 為 null（admin）不過濾，否則不列別區場館的課期。
 async function loadPurchases(studentId, venueIds) {
   const r = await pool.query(
     `SELECT cp.id, cp.course_type, cp.status, cp.total_sessions, cp.used_sessions,
@@ -144,7 +145,7 @@ async function loadPurchases(studentId, venueIds) {
        FROM course_period_enrollments e
        JOIN course_periods cp ON cp.id = e.course_period_id
       WHERE e.student_id = $1
-        AND ($2::text[] IS NULL OR cp.venue_id = ANY($2::text[]))
+        AND NOT ${venueOutsideScopeSql('cp.venue_id', 2)}
       ORDER BY cp.created_at DESC`,
     [studentId, venueIds]
   );
