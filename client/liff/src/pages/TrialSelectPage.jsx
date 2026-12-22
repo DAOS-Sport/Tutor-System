@@ -5,6 +5,7 @@ import { courseTypesApi } from '../api/courseTypes';
 import { venuesApi } from '../api/venues';
 import { useAuth } from '../context/AuthContext';
 import { loadHomeVenueScope, listTypesForHome } from '../utils/homeVenue.mjs';
+import { homeOrArea } from '../utils/areaEntry.mjs';
 
 // 試上課程選擇頁：只列「啟用中 AND trial_enabled」品項（F-A07 試上設定），
 // 點選後沿用既有報名鏈路 /venue → /coaches → /enroll，以 ?trial=1 一路帶到報名頁。
@@ -12,7 +13,7 @@ export default function TrialSelectPage() {
   const navigate = useNavigate();
   const [types, setTypes] = useState(null);
   const { parent } = useAuth();
-  const homeVenueId = parent?.primary_venue_id;
+  const homeVenueId = homeOrArea(parent?.primary_venue_id);
 
   useEffect(() => {
     let alive = true;

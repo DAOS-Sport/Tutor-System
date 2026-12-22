@@ -19,6 +19,7 @@ import { useToast } from '../context/ToastContext';
 import { formatTWDate, formatTWYMD } from '../utils/format';
 import { promotionValueLabel } from '../utils/promotionLabel';
 import { loadHomeVenueScope, listTypesForHome } from '../utils/homeVenue.mjs';
+import { areaMismatch, clearArea, homeOrArea, readArea } from '../utils/areaEntry.mjs';
 
 // 組別卡片的文案（title/subtitle/description）；文案可補缺；報價須選定場館後讀課程需求管理。
 const COURSE_TYPES = [
@@ -46,7 +47,9 @@ export default function HomePage() {
   const [types, setTypes] = useState(null);
   const [typesError, setTypesError] = useState('');
   const [homeScoped, setHomeScoped] = useState(false); // 課別是否照家長館別查的
-  const homeVenueId = parent?.primary_venue_id;
+  const homeVenueId = homeOrArea(parent?.primary_venue_id);
+  const [mismatch, setMismatch] = useState(null); // 地區專用網址跟自己的館別不同區
+  const [areaCleared, setAreaCleared] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
   const [applyDraft, setApplyDraft] = useState(null);
@@ -65,9 +68,15 @@ export default function HomePage() {
   useEffect(() => {
     let alive = true;
     // 有館別時，優惠與課別都照那個館查；沒填館別或館別停用就不分館。
-    const scopeLoad = loadHomeVenueScope(venuesApi.list, homeVenueId);
+    // 從別區的專用網址進來時兩樣都不列（該區的單後端不收，自己這區又不是他要找的），只顯示說明。
+    const scopeLoad = (async () => {
+      const list = homeVenueId || readArea() ? await venuesApi.list() : [];
+      const other = areaMismatch(list, homeVenueId);
+      if (alive) setMismatch(other);
+      return other ? { venueId: null, closed: true, other } : loadHomeVenueScope(() => list, homeVenueId);
+    })();
     scopeLoad
-      .then((scope) => promotionsApi.list(scope.venueId))
+      .then((scope) => (scope.other ? [] : promotionsApi.list(scope.venueId)))
       .then((d) => alive && setPromos(Array.isArray(d) ? d : []))
       .catch(() => {
         if (!alive) return;
@@ -88,7 +97,7 @@ export default function HomePage() {
     return () => {
       alive = false;
     };
-  }, [toast, homeVenueId]);
+  }, [toast, homeVenueId, areaCleared]);
 
   // 進首頁即主動向 Ragic 同步名單（fire-and-forget；後端節流 5 分、失敗保留鏡像，
   // 故重複呼叫無害）。實際畫面更新在個資頁，這裡只負責「開 webApp 就先同步」。
@@ -230,7 +239,24 @@ export default function HomePage() {
         )
       )}
 
-      <section>
+      {mismatch && (
+        <section className="rounded-2xl border border-brand-amber bg-amber-50 p-4">
+          <h3 className="text-sm font-bold text-brand-primary">這是{mismatch.area}的報名網址</h3>
+          <p className="mt-1 text-xs leading-5 text-gray-600">
+            您目前登記的館別是{mismatch.home}。要報名{mismatch.area}的課程，請先到個人資料把館別改成{mismatch.area}。
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => navigate('/profile')} className="rounded-lg bg-brand-primary px-4 py-2 text-sm font-bold text-white">
+              去改館別
+            </button>
+            <button type="button" onClick={() => { clearArea(); setMismatch(null); setTypes(null); setAreaCleared(true); }} className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-bold text-brand-primary">
+              看{mismatch.home}的課程
+            </button>
+          </div>
+        </section>
+      )}
+
+      {!mismatch && <section>
         <h3 className="mb-3 text-sm font-bold text-brand-primary">課程組別</h3>
         {types === null && <LoadingSpinner label="載入課程中…" />}
         {typesError && <p role="alert" className="text-sm text-brand-error">{typesError}</p>}
@@ -247,7 +273,7 @@ export default function HomePage() {
             />
           ))}
         </div>
-      </section>
+      </section>}
 
       <BottomSheet open={policyOpen} onClose={() => setPolicyOpen(false)} title={REFUND_POLICY_TITLE}>
         <RefundPolicyNotice />

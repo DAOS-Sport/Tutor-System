@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useGuideDemo } from '../utils/guideDemo';
 import { venuesForParent } from '../utils/venueZone.mjs';
+import { homeOrArea } from '../utils/areaEntry.mjs';
 
 export default function VenueSelectPage() {
   const guide = useGuideDemo();
@@ -15,7 +16,7 @@ export default function VenueSelectPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { parent } = useAuth();
-  const homeVenueId = parent?.primary_venue_id;
+  const homeVenueId = homeOrArea(parent?.primary_venue_id);
   const [venues, setVenues] = useState(() => guide?.venue ? [guide.venue] : null);
   const [loadError, setLoadError] = useState(null);
 

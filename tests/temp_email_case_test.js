@@ -34,6 +34,7 @@ const page = (email) => {
     if (name.includes('ConfirmModal') || name.includes('DateTimePicker')) return () => null;
     if (name.includes('utils/guideDemo')) return { useGuideDemo: () => null, demoStudent: {} };
     if (name.includes('api/')) return {};
+    if (name.includes('utils/areaEntry')) return { areaVenues: (v) => v, readArea: () => '' };
     throw new Error(name);
   });
   return renderToStaticMarkup(React.createElement(exports.default));

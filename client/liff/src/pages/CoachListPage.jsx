@@ -15,6 +15,7 @@ import { coachMatchesVenue } from '../utils/venues';
 import { filterCoaches, getTeachingItemOptions } from '../utils/coachFilters.mjs';
 import { useGuideDemo } from '../utils/guideDemo';
 import { coachListErrorMessage } from '../utils/homeVenue.mjs';
+import { homeOrArea } from '../utils/areaEntry.mjs';
 import { venueOutOfParentZone } from '../utils/venueZone.mjs';
 
 const SELECT_CLASS = 'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 focus:border-brand-teal focus:outline-none';
@@ -34,7 +35,7 @@ export default function CoachListPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const { parent } = useAuth();
-  const homeVenueId = parent?.primary_venue_id;
+  const homeVenueId = homeOrArea(parent?.primary_venue_id);
 
   const [coaches, setCoaches] = useState(() => guide?.coach ? [guide.coach] : null);
   const [venue, setVenue] = useState(() => guide?.venue || null);
