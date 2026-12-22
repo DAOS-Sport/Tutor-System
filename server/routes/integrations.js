@@ -31,6 +31,8 @@ router.use('/reconciliation', require('./reconciliation'));
 router.use('/yazheng', require('./yazhengSync'));
 // LINE 小助理教練查課（拉取 API）；自己驗 LB_SYNC_API_KEY，不走下面的場館金鑰。
 router.use('/line-bot', require('./lineBotSync'));
+// 舊課程包匯入：用場館金鑰，但要另外開 legacy_import 才能寫。
+router.use('/legacy-packages', require('./legacyPackages'));
 
 const DEFAULT_WINDOW_MIN = 90;
 const MAX_WINDOW_MIN = 480;     // 8 小時，一個班表的長度；再長就不是「現在」了

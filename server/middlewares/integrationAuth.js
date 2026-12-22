@@ -22,6 +22,8 @@
  * 而且可以單獨換掉那一把，不影響其他場館。`venue_ids` 省略或設為 null 代表不限
  * 場館，那是給內部用的，發之前想清楚。
  *
+ * 金鑰預設唯讀。`legacy_import: true` 才能用舊課程包匯入（routes/legacyPackages.js），而且只能綁一個場館。
+ *
  * 全程 fail-closed：沒設定 → 503；JSON 壞掉 → 503（不是放行）；金鑰不符 → 401。
  */
 const crypto = require('crypto');
@@ -56,6 +58,7 @@ function loadKeys() {
         parsed.set(key, {
           label: String(cfg?.label || '未命名整合').slice(0, 60),
           venueIds: venueIds && venueIds.length ? venueIds : null,
+          ...(cfg?.legacy_import === true && { legacyImport: true }),
         });
       }
       if (!parsed.size) parsed = null;
@@ -115,7 +118,7 @@ async function logAccess({ label, action, severity, details }) {
 }
 
 /**
- * Express 中介層。通過後掛上 req.integration = { label, venueIds }。
+ * Express 中介層。通過後掛上 req.integration = { label, venueIds, legacyImport }。
  * venueIds 為 null 代表不限場館（路由層仍然要求必須指定 venue_id，不允許裸列舉）。
  */
 function requireIntegrationKey(req, res, next) {
