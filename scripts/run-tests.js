@@ -303,6 +303,7 @@ const DB = [
   'tests/yazheng_legacy_db_test.js',
   // 雅正轉 YZM-09：對上的舊課自動轉入。
   'tests/yazheng_auto_transfer_db_test.js',
+  'tests/legacy_packages_api_db_test.js',
   'tests/line_bot_sync_db_test.js',
   // 報名單加項目（游泳／羽球）：遷移、手動建檔、PATCH＋稽核、上課紀錄篩選、回填腳本；自建拋棄式庫。
   'tests/enrollment_sport_db_test.js',

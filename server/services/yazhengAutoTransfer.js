@@ -44,7 +44,7 @@ class Hold extends Error {
 }
 
 /** 便宜的預篩：還沒建過、有剩餘、不是紅燈、手機對得到一位已綁 LINE 的有效家長。真正的檢查在交易裡重做。 */
-async function loadCandidates(db) {
+async function loadCandidates(db, venueId) {
   const { rows } = await db.query(
     `SELECT p.seq, m.phone
        FROM yz_legacy_packages p
@@ -52,6 +52,7 @@ async function loadCandidates(db) {
       WHERE COALESCE(p.remaining_sessions, 0) > 0
         AND m.light IS DISTINCT FROM '紅'
         AND m.phone ~ '^09[0-9]{8}$'
+        AND ($1::text IS NULL OR m.venue_id = $1)
         AND EXISTS (SELECT 1 FROM parents pa
                      WHERE ${PHONE_CANON_SQL('pa.phone')} = m.phone AND pa.is_active IS NOT FALSE AND ${BOUND_SQL('pa')})
         AND NOT EXISTS (SELECT 1 FROM admin_enrollments ae
@@ -59,7 +60,7 @@ async function loadCandidates(db) {
                            AND COALESCE(ae.status, '') NOT IN ('cancelled', 'refunded'))
         AND NOT EXISTS (SELECT 1 FROM yz_legacy_links l JOIN admin_enrollments ae ON ae.id = l.enrollment_id
                          WHERE l.seq = p.seq AND COALESCE(ae.status, '') NOT IN ('cancelled', 'refunded'))
-      ORDER BY m.phone, p.seq::bigint`);
+      ORDER BY m.phone, p.seq::bigint`, [venueId]);
   const families = new Map();
   for (const r of rows) families.set(r.phone, [...(families.get(r.phone) || []), r.seq]);
   return families;
@@ -78,6 +79,9 @@ async function loadReference(db) {
   return { coachByName, venueById: new Map(venues.map((v) => [v.id, v])), courseTypes: new Set(types) };
 }
 
+/** 同名的在職教練（不含佔位）；剛好一位才能自動轉。 */
+const activeCoaches = (ref, name) => (ref.coachByName.get(normCoach(name)) || []).filter((c) => !c.is_placeholder && c.is_active);
+
 /** 包本身的檢查（A4 ⑥⑦⑧），不看家長。 */
 function validatePackage(pkg, ref) {
   const names = (pkg.student_names || []).map(String).filter((n) => normStudent(n));
@@ -86,7 +90,7 @@ function validatePackage(pkg, ref) {
   const type = Number(pkg.course_type);
   if (!ref.courseTypes.has(type)) throw new Hold('COURSE_TYPE_INVALID', String(pkg.course_type));
   if (names.length !== type) throw new Hold('STUDENT_COUNT_MISMATCH', `學員 ${names.length} 位、組別 1 對 ${type}`);
-  const coaches = (ref.coachByName.get(normCoach(pkg.coach)) || []).filter((c) => !c.is_placeholder && c.is_active);
+  const coaches = activeCoaches(ref, pkg.coach);
   if (coaches.length !== 1) throw new Hold('COACH_NOT_UNIQUE', `${pkg.coach}：${coaches.length} 位`);
   const venue = ref.venueById.get(String(pkg.venue_id || ''));
   if (!venue || venue.is_active === false) throw new Hold('VENUE_INVALID', String(pkg.venue_id || ''));
@@ -132,6 +136,9 @@ async function transferFamily(db, phone, seqs, ref, out, budget) {
       `SELECT p.*, m.venue_id, m.expired_sessions FROM yz_legacy_packages p
          JOIN yz_legacy_package_meta m ON m.seq = p.seq WHERE p.seq = $1 FOR UPDATE OF p`, [seq])).rows[0];
     if (!pkg) { hold(seq, 'PACKAGE_GONE'); continue; }
+    // 鎖到包之後才讀手機：名單產生後手機可能已被更正。
+    const meta = (await db.query(`SELECT phone FROM yz_legacy_package_meta WHERE seq = $1`, [seq])).rows[0];
+    if (meta?.phone !== phone) { hold(seq, 'PHONE_CHANGED'); continue; }
     if ((await builtMap(db, [seq])).has(seq)) { hold(seq, 'ALREADY_BUILT'); continue; }
     let v;
     try { v = validatePackage(pkg, ref); } catch (err) {
@@ -156,7 +163,8 @@ async function transferFamily(db, phone, seqs, ref, out, budget) {
 
     const orderId = `ABL${String(seq).padStart(5, '0')}`;
     if ((await db.query(`SELECT 1 FROM admin_enrollments WHERE id = $1`, [orderId])).rowCount) {
-      throw new Error(`訂單編號 ${orderId} 已被其他訂單使用`);
+      // 轉過又取消的包：只跳過這一包，不拖累同一位家長的其他包。
+      hold(seq, 'ORDER_EXISTS', orderId); continue;
     }
     const purchasedAt = `${ymd(pkg.purchase_date)}T00:00:00+08:00`;
     const mult = multiplierFor(pkg.course_name);
@@ -221,15 +229,15 @@ async function transferFamily(db, phone, seqs, ref, out, budget) {
 }
 
 /**
- * 跑一次自動轉入。dryRun：整輪在同一個交易裡跑完再 ROLLBACK（結果和真的跑一樣，但不留資料）。
+ * 跑一次自動轉入。venueId：只轉這個場館（不給＝全部）。dryRun：整輪在同一個交易裡跑完再 ROLLBACK（結果和真的跑一樣，但不留資料）。
  * 回傳 { transferred: [舊單號], held: { 原因: 筆數 }, errors, rows }；rows 只有舊單號與原因，不含個資。
  */
-async function runAutoTransfer({ db = pool, dryRun = false, limit = DEFAULT_LIMIT } = {}) {
+async function runAutoTransfer({ db = pool, dryRun = false, limit = DEFAULT_LIMIT, venueId = null } = {}) {
   const client = await db.connect();
   const rows = [];
   const budget = { left: Math.max(0, Number(limit) || 0) };
   try {
-    const families = await loadCandidates(client);
+    const families = await loadCandidates(client, venueId);
     const ref = await loadReference(client);
     if (dryRun) await client.query('BEGIN');
     for (const [phone, seqs] of families) {
@@ -263,4 +271,4 @@ async function runAutoTransfer({ db = pool, dryRun = false, limit = DEFAULT_LIMI
   };
 }
 
-module.exports = { JOB, JOINED_EXPIRES, enabled, multiplierFor, runAutoTransfer };
+module.exports = { JOB, JOINED_EXPIRES, enabled, multiplierFor, runAutoTransfer, Hold, loadReference, activeCoaches, validatePackage };
