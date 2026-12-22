@@ -131,6 +131,9 @@ function publicCoach(row) {
 async function resolveVenueFilterCandidates(value) {
   const q = cleanVenueText(value);
   if (!q) return [];
+  // 傳的是場館代號時只用代號查；代號很短，拿去比對館名會帶到別館。
+  const exact = await pool.query('SELECT 1 FROM venues WHERE TRIM(id) = $1', [q]);
+  if (exact.rowCount) return [q];
   const r = await pool.query(
     `SELECT id
        FROM venues

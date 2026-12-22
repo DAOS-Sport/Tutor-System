@@ -7,7 +7,7 @@ import { courseIntrosApi } from '../api/courseIntros';
 function IntroCard({ row, onSave }) {
   const toast = useToast();
   const fileRef = useRef(null);
-  const [draft, setDraft] = useState({ title: row.title, body: row.body, image_url: row.image_url, base_price: row.base_price ?? 0 });
+  const [draft, setDraft] = useState({ title: row.title, body: row.body, image_url: row.image_url });
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   // 價格已改唯讀（來源＝課程需求管理），不列入 dirty 判斷。
@@ -38,7 +38,7 @@ function IntroCard({ row, onSave }) {
     try {
       // 不送 base_price：價格唯一來源為課程需求管理，本頁不得覆蓋。
       const updated = await onSave(row.course_type, { title: draft.title, body: draft.body, image_url: draft.image_url });
-      setDraft((d) => ({ ...d, title: updated.title, body: updated.body, image_url: updated.image_url, base_price: updated.base_price ?? d.base_price }));
+      setDraft((d) => ({ ...d, title: updated.title, body: updated.body, image_url: updated.image_url }));
       toast.success(`已儲存「${row.label}」介紹`);
     } catch {
       toast.error('儲存失敗');
@@ -97,8 +97,9 @@ function IntroCard({ row, onSave }) {
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-gray-500">NT$</span>
             <input
-              type="number"
-              value={draft.base_price ?? 0}
+              type="text"
+              value={(row.base_price_max ?? row.base_price ?? 0) > (row.base_price ?? 0)
+                ? `${row.base_price}～${row.base_price_max}（依地區）` : (row.base_price ?? 0)}
               readOnly
               disabled
               title="價格唯讀，請至課程需求管理調整"
@@ -182,8 +183,7 @@ export default function CourseIntrosPage() {
     const res = await courseIntrosApi.update(type, patch);
     setRows((list) => list.map((r) =>
       r.course_type === type
-        ? { ...r, title: res.title, body: res.body, image_url: res.image_url, title_overridden: res.title_overridden,
-            base_price: res.base_price ?? r.base_price }
+        ? { ...r, title: res.title, body: res.body, image_url: res.image_url, title_overridden: res.title_overridden }
         : r
     ));
     return res;

@@ -55,7 +55,7 @@ function fmtDiscount(p) {
 }
 
 export default function PromotionsPage() {
-  const { role } = useAuth();
+  const { isAdmin, venueIds } = useAuth();
   const { can } = usePermissions();
   const toast = useToast();
   const [allList, setAllList] = useState(null);
@@ -90,6 +90,9 @@ export default function PromotionsPage() {
   // 這裡若還寫死 admin/manager，管理員把「優惠活動」開給櫃檯之後，
   // API 會放行、畫面上按鈕卻全部不見 —— 變成一個沒有解釋的唯讀頁。
   const canManage = can('promotions');
+  // 非 admin 只能異動完全屬於自己場館的優惠（空值 = 全部場館）。後端同樣把關。
+  const canEdit = (p) => canManage && (isAdmin
+    || (!!p.applicable_venue_ids?.length && p.applicable_venue_ids.every((id) => venueIds.includes(id))));
 
   const [actionBusy, setActionBusy] = useState(false);
   async function doAction(p, action, note) {
@@ -138,7 +141,7 @@ export default function PromotionsPage() {
     <div className="space-y-4">
       <PageHeader
         title="優惠活動 (F-M07 / F-A05)"
-        actions={canManage && (
+        actions={canManage && (isAdmin || venueIds.length > 0) && (
           <button onClick={() => setEditing({})} className="rounded-lg bg-brand-teal px-4 py-2 text-sm font-bold text-white hover:bg-brand-primary">
             + 新增優惠
           </button>
@@ -196,19 +199,19 @@ export default function PromotionsPage() {
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap justify-end gap-1.5">
                         <button onClick={() => setEditing(p)} className="rounded bg-gray-100 px-2 py-1 text-xs hover:bg-gray-200">檢視</button>
-                        {canManage && ['draft', 'rejected'].includes(p.status) && (
+                        {canEdit(p) && ['draft', 'rejected'].includes(p.status) && (
                           <button onClick={() => setConfirm({ p, action: 'activate', label: '上架' })}
                             className="rounded bg-brand-green px-2 py-1 text-xs text-white hover:opacity-90">上架</button>
                         )}
-                        {canManage && p.status !== 'archived' && (
+                        {canEdit(p) && p.status !== 'archived' && (
                           <button onClick={() => setConfirm({ p, action: 'archive', label: '停用' })}
                             className="rounded bg-gray-200 px-2 py-1 text-xs text-gray-700 hover:bg-gray-300">停用</button>
                         )}
-                        {canManage && (
+                        {canManage && (isAdmin || venueIds.length > 0) && (
                           <button onClick={() => doCopy(p)}
                             className="rounded bg-brand-teal px-2 py-1 text-xs text-white hover:opacity-90">複製</button>
                         )}
-                        {canManage && (
+                        {canEdit(p) && (
                           <button onClick={() => setConfirm({ p, action: 'remove', label: '刪除' })}
                             className="rounded bg-brand-error px-2 py-1 text-xs text-white hover:opacity-90">刪除</button>
                         )}
@@ -225,7 +228,7 @@ export default function PromotionsPage() {
       {editing && (() => {
         // 改版：只有 draft 可編輯；active 已上架 / archived 已停用皆為唯讀（active 請刪除後重建）
         const editableStatuses = ['draft', 'rejected'];
-        const ro = !!editing.id && !editableStatuses.includes(editing.status);
+        const ro = !!editing.id && (!editableStatuses.includes(editing.status) || !canEdit(editing));
         return (
           <PromotionFormModal
             initial={editing}

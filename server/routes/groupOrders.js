@@ -38,6 +38,7 @@ const {
   evaluateSubmitReadiness, isFullHouse, markSubmitted, notifyGroupSubmitted, requiredGroupSize,
 } = require('../services/groupOrderSubmit');
 const { getCourseConfig, CourseConfigError } = require('../services/courseConfig');
+const { VENUE_OUT_OF_ZONE, isVenueOpenToParent } = require('../services/parentVenueZone');
 const { rateLimitEnabled } = require('../middlewares/rateLimit');
 const { checkPolicyAck } = require('../services/policyHandshake');
 
@@ -581,6 +582,10 @@ router.post('/', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: '場館不存在或已停用', code: 'VENUE_NOT_AVAILABLE' });
     }
+    if (!(await isVenueOpenToParent(client, req.parent.id, venueId))) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(VENUE_OUT_OF_ZONE);
+    }
     let cfgRow;
     try {
       cfgRow = await getCourseConfig(client, { venueId, courseType });
@@ -860,6 +865,11 @@ router.post('/by-token/:token/join', async (req, res) => {
     if (!venue.rowCount || venue.rows[0].is_active === false) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: '場館不存在或已停用', code: 'VENUE_NOT_AVAILABLE' });
+    }
+
+    if (!(await isVenueOpenToParent(client, req.parent.id, order.venue_id))) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(VENUE_OUT_OF_ZONE);
     }
 
     // 加入時重查組別與教練（D18／GitHub #13）：發起後組別被停用、定價區不再提供，或教練離職，

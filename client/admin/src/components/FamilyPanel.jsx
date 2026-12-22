@@ -160,7 +160,9 @@ export default function FamilyPanel({ parent }) {
         {!data && <p className="text-gray-400">載入中…</p>}
         {loadError && <p className="text-brand-error">{loadError}</p>}
 
-        {data && !family && !loadError && (
+        {data?.managed_elsewhere && <p className="text-gray-600">這位家長的家庭由其他場館管理，請聯絡管理員</p>}
+
+        {data && !family && !data.managed_elsewhere && !loadError && (
           <div className="space-y-2">
             <p className="text-gray-600">這位家長還沒有家庭。添加第一位家人時，會以這位家長為擁有者成立家庭；之後全家可以一起查看孩子的課程、繳費、簽到。</p>
             <AddMemberForm parentId={parent.id} busy={busy} act={act} />

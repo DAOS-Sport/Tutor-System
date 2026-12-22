@@ -1,6 +1,7 @@
 /**
  * LIFF / 公開優惠 API
  *  GET  /api/promotions                → 進行中、自動套用的優惠（首頁橫幅 + R05 共用）
+ *                                       帶 ?venue= 時只回全館適用或包含該館的優惠
  *  POST /api/promotions/preview        → 報名頁試算：傳 { originalPrice, courseType, venueId, periodCount?, couponCode?, coachId? }
  *
  * 套用後寫入 promotion_usages 由 enrollments 流程在交易內呼叫 services.recordUsage（不在這條路由）
@@ -32,9 +33,11 @@ async function resolveCoachMultiplier(coachId, clientMultiplier) {
 router.get('/', async (req, res) => {
   try {
     const rows = await promotions.listActivePromotions();
+    const venueId = String(req.query.venue || '').trim();
     // 對 LIFF 首頁簡化欄位（只回自動套用的；coupon code 不公開）
     const out = rows
       .filter((p) => !p.coupon_code && p.show_on_parent_home !== false)
+      .filter((p) => !venueId || !p.applicable_venue_ids?.length || p.applicable_venue_ids.includes(venueId))
       .map((p) => ({
         id: p.id,
         title: p.name,

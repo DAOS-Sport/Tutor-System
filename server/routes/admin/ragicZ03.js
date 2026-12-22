@@ -19,6 +19,7 @@ const { requireAdminAuth } = require('../../middlewares/adminAuth');
 const { requireResource, requireAction } = require('../../middlewares/requireResource');
 const ragicAdmin = require('../../services/ragicAdmin');
 const { pool } = require('../../models/db');
+const z03VenueScope = require('../../services/z03VenueScope');
 const reviewArchive = require('../../services/z03ReviewArchive').createArchiveService(pool);
 
 const router = express.Router();
@@ -26,20 +27,40 @@ const router = express.Router();
 router.use(requireAdminAuth);
 router.use(requireResource('ragic-z03'));
 
+const NOT_FOUND = { error: '找不到這筆 Z03 記錄', code: 'Z03_NOT_FOUND' };
+
+// 所有 /:id 端點共用：不是自己場館的記錄，回應跟不存在一樣。
+router.param('id', async (req, res, next, id) => {
+  try {
+    if (await z03VenueScope.recordsInScope(req, [id])) return next();
+    return res.status(404).json(NOT_FOUND);
+  } catch (err) {
+    console.error('[admin/ragic-z03/scope]', err.message);
+    return res.status(500).json({ error: '讀取 Z03 記錄失敗' });
+  }
+});
+
 // Review metadata only: never invoke Ragic, activation, registration or push.
 router.get('/review-archive/preview', requireAction('ragic-z03:review-archive'), async (req, res) => {
-  try { res.json(await reviewArchive.preview(req.query?.policy)); }
+  try { res.json(await reviewArchive.preview(req.query?.policy, await z03VenueScope.scopedVenueRaws(req))); }
   catch (err) { res.status(err.status || 500).json({ error: err.status ? err.message : '核對預覽失敗，未改動資料' }); }
 });
 router.post('/review-archive', requireAction('ragic-z03:review-archive'), async (req, res) => {
-  try { res.json(await reviewArchive.apply(req.body?.items, req.adminUser?.sub, req.body?.policy)); }
+  try {
+    const ids = Array.isArray(req.body?.items) ? req.body.items.map((item) => item?.id) : [];
+    if (!(await z03VenueScope.recordsInScope(req, ids))) return res.status(404).json(NOT_FOUND);
+    res.json(await reviewArchive.apply(req.body?.items, req.adminUser?.sub, req.body?.policy));
+  }
   catch (err) { res.status(err.status || 500).json({ error: err.status ? err.message : '歸檔失敗，請重新預覽' }); }
 });
 
 router.get('/stats', async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT status, COUNT(*)::int AS n FROM ragic_z03_records GROUP BY status`
+      `SELECT status, COUNT(*)::int AS n FROM ragic_z03_records
+        WHERE $1::text[] IS NULL OR venue_raw = ANY($1::text[])
+        GROUP BY status`,
+      [await z03VenueScope.scopedVenueRaws(req)]
     );
     const stats = { pending: 0, resolved: 0, manual_review: 0, dismissed: 0, total: 0 };
     for (const row of r.rows) {
@@ -59,7 +80,8 @@ router.get('/', async (req, res) => {
     const q = req.query.q || '';
     // 沒帶 limit 就照舊全撈（既有呼叫端行為不變）；前端一律會帶。
     const { limit, offset } = parsePaging(req);
-    const items = await ragicAdmin.listZ03Records({ status, q, limit, offset });
+    const venueRaws = await z03VenueScope.scopedVenueRaws(req);
+    const items = await ragicAdmin.listZ03Records({ status, q, limit, offset, venueRaws });
     res.json({ items });
   } catch (err) {
     console.error('[admin/ragic-z03]', err);
@@ -69,6 +91,11 @@ router.get('/', async (req, res) => {
 
 router.patch('/:id/draft', async (req, res) => {
   try {
+    const record = req.body?.record;
+    if (record && Object.hasOwn(record, 'venue_raw')
+        && !(await z03VenueScope.venueRawInScope(req, String(record.venue_raw ?? '').trim()))) {
+      return res.status(403).json({ error: '館別只能填自己負責的場館', code: 'Z03_VENUE_OUT_OF_SCOPE', saved: false });
+    }
     const result = await ragicAdmin.saveZ03RecordDraft(req.params.id, req.body || {}, req.adminUser?.sub);
     res.json({ ok: true, saved: true, ...result });
   } catch (err) {

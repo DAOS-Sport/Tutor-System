@@ -13,10 +13,12 @@ import useFamilyBlock from '../hooks/useFamilyBlock';
 import { promotionsApi } from '../api/promotions';
 import { courseTypesApi } from '../api/courseTypes';
 import { parentsApi } from '../api/parents';
+import { venuesApi } from '../api/venues';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatTWDate, formatTWYMD } from '../utils/format';
 import { promotionValueLabel } from '../utils/promotionLabel';
+import { loadHomeVenueScope, listTypesForHome } from '../utils/homeVenue.mjs';
 
 // 組別卡片的文案（title/subtitle/description）；文案可補缺；報價須選定場館後讀課程需求管理。
 const COURSE_TYPES = [
@@ -43,6 +45,8 @@ export default function HomePage() {
   const [promos, setPromos] = useState(null);
   const [types, setTypes] = useState(null);
   const [typesError, setTypesError] = useState('');
+  const [homeScoped, setHomeScoped] = useState(false); // 課別是否照家長館別查的
+  const homeVenueId = parent?.primary_venue_id;
   const [policyOpen, setPolicyOpen] = useState(false);
   const [familyOpen, setFamilyOpen] = useState(false);
   const [applyDraft, setApplyDraft] = useState(null);
@@ -60,8 +64,10 @@ export default function HomePage() {
 
   useEffect(() => {
     let alive = true;
-    promotionsApi
-      .list()
+    // 有館別時，優惠與課別都照那個館查；沒填館別或館別停用就不分館。
+    const scopeLoad = loadHomeVenueScope(venuesApi.list, homeVenueId);
+    scopeLoad
+      .then((scope) => promotionsApi.list(scope.venueId))
       .then((d) => alive && setPromos(Array.isArray(d) ? d : []))
       .catch(() => {
         if (!alive) return;
@@ -70,11 +76,11 @@ export default function HomePage() {
         toast.error('優惠資訊載入失敗');
       });
     // 啟用品項取中央來源；載入失敗或空清單都不得補出可購買的預設品項。
-    courseTypesApi
-      .listActive()
-      .then((d) => {
+    scopeLoad
+      .then(async (scope) => {
+        const d = await listTypesForHome(scope, courseTypesApi.listActive);
         if (!Array.isArray(d)) throw new Error('課程資料格式不正確');
-        if (alive) { setTypes(d); setTypesError(''); }
+        if (alive) { setTypes(d); setTypesError(''); setHomeScoped(!!scope.venueId); }
       })
       .catch(() => {
         if (alive) { setTypes([]); setTypesError('課程資訊載入失敗，請稍後再試或洽櫃檯'); }
@@ -82,7 +88,7 @@ export default function HomePage() {
     return () => {
       alive = false;
     };
-  }, [toast]);
+  }, [toast, homeVenueId]);
 
   // 進首頁即主動向 Ragic 同步名單（fire-and-forget；後端節流 5 分、失敗保留鏡像，
   // 故重複呼叫無害）。實際畫面更新在個資頁，這裡只負責「開 webApp 就先同步」。
@@ -91,8 +97,8 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 啟用品項、介紹取 API；本地只補文案。首頁尚未選場館，不能把跨區
-  // 目錄資料當成該場館的報價或一期堂數。價格於選館後才顯示。
+  // 啟用品項、介紹取 API；本地只補文案。首頁尚未選上課場館，
+  // 這裡不顯示報價或一期堂數，價格於選館後才顯示。
   const courseCards = useMemo(() => {
     if (!Array.isArray(types)) return [];
     return types
@@ -229,7 +235,7 @@ export default function HomePage() {
         {types === null && <LoadingSpinner label="載入課程中…" />}
         {typesError && <p role="alert" className="text-sm text-brand-error">{typesError}</p>}
         {types !== null && !typesError && courseCards.length === 0 && (
-          <p className="text-sm text-gray-500">目前暫無開放報名的課程</p>
+          <p className="text-sm text-gray-500">{homeScoped ? '您的場館目前尚未開放報名' : '目前暫無開放報名的課程'}</p>
         )}
         <div className="space-y-3">
           {courseCards.map((t) => (

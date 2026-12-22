@@ -3795,12 +3795,17 @@ async function completeZ03Registration({ z03, parent, students = [], lineUid, ac
 // limit/offset：Z03 正式庫 2,261 筆，一次全撈的回應約 5 MB。
 // 前端本來就只顯示前 30 筆（visibleCount），卻要先把整包下載完 —— 傳輸量白白浪費，
 // 而且回應大到一定程度就可能被截斷或逾時，那種失敗看起來像是「資料少了幾筆」。
-async function listZ03Records({ status = 'pending', q = '', limit = null, offset = 0 } = {}) {
+// venueRaws：只列這些館別原文的記錄；null = 不限（見 z03VenueScope）。
+async function listZ03Records({ status = 'pending', q = '', limit = null, offset = 0, venueRaws = null } = {}) {
   const where = [];
   const vals = [];
   if (status && status !== 'all') {
     vals.push(status);
     where.push(`status = $${vals.length}`);
+  }
+  if (venueRaws) {
+    vals.push(venueRaws);
+    where.push(`venue_raw = ANY($${vals.length}::text[])`);
   }
   const query = String(q || '').trim();
   if (query) {

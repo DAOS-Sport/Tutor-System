@@ -4,6 +4,7 @@ import { promotionsApi } from '../../api/promotions';
 import { courseTypesApi } from '../../api/courseTypes';
 import { venuesApi } from '../../api/venues';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
 
 function fieldClass(extra = '') {
   return `w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-brand-teal focus:outline-none ${extra}`;
@@ -62,6 +63,9 @@ function selectedScopePayload(selected = [], opts = []) {
 export default function PromotionFormModal({ initial, onClose, onSaved, readOnly = false }) {
   const isEdit = !!initial?.id;
   const toast = useToast();
+  const { isAdmin, venueIds } = useAuth();
+  // 非 admin 編輯／新增時只列自己場館；唯讀檢視要看得到完整的適用場館。
+  const ownVenuesOnly = !isAdmin && !readOnly;
   const [busy, setBusy] = useState(false);
 
   // 選項來源：課程需求管理（適用組別）/ F-A03 場館設定（適用場館）
@@ -124,19 +128,22 @@ export default function PromotionFormModal({ initial, onClose, onSaved, readOnly
     venuesApi.list()
       .then((rows) => {
         if (!alive) return;
-        const opts = (Array.isArray(rows) ? rows : []).map((v) => ({ value: v.id, label: v.name || `${v.id} 館` }));
+        let opts = (Array.isArray(rows) ? rows : []).map((v) => ({ value: v.id, label: v.name || `${v.id} 館` }));
         // 保留「已選但現已移除」的場館，使其仍可見並可取消勾選
         for (const id of (initial?.applicable_venue_ids || [])) {
           if (!opts.some((o) => o.value === id)) opts.push({ value: id, label: `${id} 館（已停用）` });
         }
+        if (ownVenuesOnly) opts = opts.filter((o) => venueIds.includes(o.value));
         setVenueOpts(opts);
-        if (!Array.isArray(initial?.applicable_venue_ids) || initial.applicable_venue_ids.length === 0) {
-          setD((prev) => ({ ...prev, applicable_venue_ids: opts.map((o) => o.value) }));
-        }
+        // 複製他館／全館優惠時可能一個自己場館都沒帶到，一樣預設帶入自己場館
+        const picked = (initial?.applicable_venue_ids || []).filter((id) => opts.some((o) => o.value === id));
+        setD((prev) => ({ ...prev, applicable_venue_ids: picked.length ? picked : opts.map((o) => o.value) }));
       })
       .catch(() => {
         if (!alive) return;
-        const fallback = (initial?.applicable_venue_ids || []).map((id) => ({ value: id, label: `${id} 館` }));
+        const fallback = (initial?.applicable_venue_ids || [])
+          .filter((id) => !ownVenuesOnly || venueIds.includes(id))
+          .map((id) => ({ value: id, label: `${id} 館` }));
         setVenueOpts(fallback);
       });
     // 適用教練加成（％）← 目前 active 教練的相異加成值；失敗時退回 initial 已選值推導
@@ -184,6 +191,12 @@ export default function PromotionFormModal({ initial, onClose, onSaved, readOnly
     return n;
   }
 
+  // 全選送空陣列代表「全部場館」，只有 admin 可以這樣送；其他人一律送實際勾選的場館。
+  function venuePayload() {
+    if (isAdmin) return selectedScopePayload(d.applicable_venue_ids, venueOpts || []);
+    return d.applicable_venue_ids.filter((id) => venueIds.includes(id));
+  }
+
   // (9) 重疊警告：選定場館 + 日期後，檢查是否與既有 active 優惠的場館 / 期間重疊
   const overlapWarnings = useMemo(() => {
     if (!d.start_date || !d.end_date) return [];
@@ -192,7 +205,7 @@ export default function PromotionFormModal({ initial, onClose, onSaved, readOnly
       return o ? o.label : `${id} 館`;
     };
     const out = [];
-    const selectedVenues = selectedScopePayload(d.applicable_venue_ids, venueOpts || []);
+    const selectedVenues = venuePayload();
     for (const p of activePromos) {
       if (isEdit && p.id === initial.id) continue; // 編輯自己不算重疊
       const pStart = taipeiDate(p.start_date);
@@ -239,7 +252,7 @@ export default function PromotionFormModal({ initial, onClose, onSaved, readOnly
       min_threshold_type: d.min_threshold_type || null,
       min_threshold_value: d.min_threshold_value ? Number(d.min_threshold_value) : null,
       applicable_course_types: selectedScopePayload(d.applicable_course_types, courseTypeOpts || []),
-      applicable_venue_ids: selectedScopePayload(d.applicable_venue_ids, venueOpts || []),
+      applicable_venue_ids: venuePayload(),
       applicable_coach_multipliers: selectedScopePayload(d.applicable_coach_multipliers, coachMultiplierOpts || []),
       show_on_parent_home: d.show_on_parent_home,
       applicable_to_group_orders: d.applicable_to_group_orders,

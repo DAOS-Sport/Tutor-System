@@ -18,7 +18,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { pool } = require('../../models/db');
-const { requireAdminAuth } = require('../../middlewares/adminAuth');
+const { requireAdminAuth, getScopedVenueIds, isVenueInScope } = require('../../middlewares/adminAuth');
 // F-A06：權限改由「角色權限管理」的設定決定。
 const { requireResource, requireAnyBackoffice } = require('../../middlewares/requireResource');
 const { syncStaffFromRagic, isJobRunning } = require('../../services/ragicAdmin');
@@ -773,12 +773,15 @@ router.get('/coaches',
       } else if (status === 'inactive') {
         where.push(`(s.active = FALSE OR c.is_active = FALSE)`);
       }
-      if (venueId) {
-        params.push(venueId);
+      // 指定場館就查那一館（不在自己範圍內＝空清單）；沒指定就查自己負責的場館，admin 不限。
+      const venueIds = venueId ? [venueId].filter((id) => isVenueInScope(req, id)) : getScopedVenueIds(req);
+      if (venueIds) {
+        params.push(venueIds);
         where.push(`(
-          EXISTS (SELECT 1 FROM coach_venues cv WHERE cv.coach_id = c.id AND cv.venue_id = $${params.length})
-          OR EXISTS (SELECT 1 FROM admin_staff_venues sv WHERE sv.staff_id = s.id AND sv.venue_id = $${params.length})
-          OR s.venue_id = $${params.length}
+          EXISTS (SELECT 1 FROM coach_venues cv WHERE cv.coach_id = c.id AND cv.venue_id = ANY($${params.length}::text[]))
+          OR EXISTS (SELECT 1 FROM admin_staff_venues sv WHERE sv.staff_id = s.id AND sv.venue_id = ANY($${params.length}::text[]))
+          OR s.venue_id = ANY($${params.length}::text[])
+          ${venueId ? '' : 'OR COALESCE(c.is_placeholder, FALSE) = TRUE'}
         )`);
       }
       const sql = `

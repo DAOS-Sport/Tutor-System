@@ -146,12 +146,20 @@ async function markReminderSent(evalId) {
   await pool.query(`UPDATE course_evaluations SET reminder_sent_at = NOW() WHERE id = $1`, [evalId]);
 }
 
+// 有給場館範圍時，只算發生在這些場館課期的評鑑；沒給（admin、排程）算全部。
+function _venueCond(args, venueIds) {
+  if (!venueIds) return '';
+  args.push(venueIds);
+  return ` AND course_period_id IN (SELECT id FROM course_periods WHERE venue_id = ANY($${args.length}::text[]))`;
+}
+
 // ── 後台教練考核報表 (F-M09) ──────────────────
-async function coachReport(coachId, { from, to } = {}) {
+async function coachReport(coachId, { from, to, venueIds } = {}) {
   const args = [coachId];
   let where = `WHERE coach_id = $1 AND submitted_at IS NOT NULL`;
   if (from) { args.push(from); where += ` AND submitted_at >= $${args.length}`; }
   if (to)   { args.push(to);   where += ` AND submitted_at <= $${args.length}`; }
+  where += _venueCond(args, venueIds);
 
   const summary = await pool.query(
     `SELECT COUNT(*)::int AS n,
@@ -214,17 +222,19 @@ async function upsertThreshold({ metric, min_value, window_months, is_active }) 
 }
 
 // 計算單一教練、單一 metric 在指定 window_months 內的觀察值。
-async function _windowedMetric(coachId, metric, windowMonths) {
+async function _windowedMetric(coachId, metric, windowMonths, venueIds) {
   const months = Math.max(1, Number(windowMonths) || 3);
   const since = `NOW() - ($2 || ' months')::INTERVAL`;
+  const args = [coachId, String(months)];
+  const venueCond = _venueCond(args, venueIds);
   if (metric === 'renew_rate') {
     const r = await pool.query(
       `SELECT SUM(CASE WHEN renew_intent='yes' THEN 1 ELSE 0 END)::int AS y,
               SUM(CASE WHEN renew_intent='no'  THEN 1 ELSE 0 END)::int AS n,
               COUNT(*) FILTER (WHERE submitted_at IS NOT NULL)::int AS submitted
          FROM course_evaluations
-        WHERE coach_id = $1 AND submitted_at IS NOT NULL AND submitted_at >= ${since}`,
-      [coachId, String(months)]
+        WHERE coach_id = $1 AND submitted_at IS NOT NULL AND submitted_at >= ${since}${venueCond}`,
+      args
     );
     const { y = 0, n = 0, submitted = 0 } = r.rows[0] || {};
     const total = (Number(y) || 0) + (Number(n) || 0);
@@ -236,18 +246,21 @@ async function _windowedMetric(coachId, metric, windowMonths) {
   const r = await pool.query(
     `SELECT ROUND(AVG(${col})::numeric, 2) AS v, COUNT(*)::int AS n
        FROM course_evaluations
-      WHERE coach_id = $1 AND submitted_at IS NOT NULL AND submitted_at >= ${since}`,
-    [coachId, String(months)]
+      WHERE coach_id = $1 AND submitted_at IS NOT NULL AND submitted_at >= ${since}${venueCond}`,
+    args
   );
   return { value: r.rows[0]?.v == null ? null : Number(r.rows[0].v), sample: r.rows[0]?.n || 0 };
 }
 
-async function listAllCoachReports() {
+async function listAllCoachReports({ venueIds = null } = {}) {
   const coaches = await pool.query(
     `SELECT co.id, co.name, co.is_senior, co.intro_review_status
        FROM coaches co
       WHERE co.is_active = TRUE AND COALESCE(co.is_placeholder, FALSE) = FALSE
-      ORDER BY co.name`
+        AND ($1::text[] IS NULL OR EXISTS (
+          SELECT 1 FROM coach_venues cv WHERE cv.coach_id = co.id AND cv.venue_id = ANY($1::text[])))
+      ORDER BY co.name`,
+    [venueIds]
   );
   const ths = (await thresholds()).filter((t) => t.is_active && METRIC_KEYS.includes(t.metric));
   const out = [];
@@ -255,19 +268,21 @@ async function listAllCoachReports() {
     const metrics = {};
     const failed = [];
     for (const th of ths) {
-      const { value, sample } = await _windowedMetric(co.id, th.metric, th.window_months);
+      const { value, sample } = await _windowedMetric(co.id, th.metric, th.window_months, venueIds);
       metrics[th.metric] = { value, sample, min_value: Number(th.min_value), window_months: th.window_months };
       if (value != null && Number(value) < Number(th.min_value)) failed.push(th.metric);
     }
     // 為 UI 兼容，再算一個全期 avg/n + renew_rate 作為總覽欄位
+    const overallArgs = [co.id];
+    const overallVenueCond = _venueCond(overallArgs, venueIds);
     const overall = await pool.query(
       `SELECT COUNT(*) FILTER (WHERE submitted_at IS NOT NULL)::int AS n,
               ROUND(AVG(score_overall) FILTER (WHERE submitted_at IS NOT NULL)::numeric, 2) AS avg_overall,
               ROUND(AVG(score_teaching) FILTER (WHERE submitted_at IS NOT NULL)::numeric, 2) AS avg_teaching,
               SUM(CASE WHEN renew_intent='yes' THEN 1 ELSE 0 END)::int AS renew_yes,
               SUM(CASE WHEN renew_intent='no'  THEN 1 ELSE 0 END)::int AS renew_no
-         FROM course_evaluations WHERE coach_id = $1`,
-      [co.id]
+         FROM course_evaluations WHERE coach_id = $1${overallVenueCond}`,
+      overallArgs
     );
     const o = overall.rows[0] || {};
     const totalRenew = (Number(o.renew_yes) || 0) + (Number(o.renew_no) || 0);

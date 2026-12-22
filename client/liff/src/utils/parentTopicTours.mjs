@@ -1,3 +1,18 @@
+import { venuesForParent } from './venueZone.mjs';
+
+// 步驟文字以預設示範館撰寫，顯示時用 tourText 換成實際示範的場館。
+const DEFAULT_VENUE_NAME = '新北高中';
+
+/** 示範場館：館別可選就用自己的；否則用同一個可選清單裡的預設館；都沒有回 null。 */
+export function parentTourVenue(venues, homeVenueId) {
+  const selectable = venuesForParent(venues, homeVenueId);
+  return selectable.find((v) => v.id === homeVenueId)
+    || selectable.find((v) => v.name === DEFAULT_VENUE_NAME)
+    || null;
+}
+
+export const tourText = (text, venueName) => text.replaceAll(DEFAULT_VENUE_NAME, venueName || DEFAULT_VENUE_NAME);
+
 const step = (title, text, target = 'main h1, main h3', extra = {}) => ({ title, text, target, ...extra });
 const live = (title, text, target, page, view = '', targetText = '') =>
   step(title, text, target, { page, view, targetText });

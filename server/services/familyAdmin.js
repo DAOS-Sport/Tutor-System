@@ -19,6 +19,7 @@ const { relationshipLabel, isRelationship, resolveDuplicate, ownerParentFor, nam
 const { writeStudentAudit } = require('./studentAudit');
 const { normalizePhone } = require('./identityNormalizer');
 const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
+const { venueOutsideScopeSql } = require('./parentVenueZone');
 const { normalizeStudentIdNumber, isValidStudentIdNumber } = require('../../client/shared/studentIdNumber.cjs');
 
 class FamilyError extends Error {
@@ -467,13 +468,18 @@ async function applySuggestion(c, { studentAId, studentBId, memberRelationship, 
 }
 
 // 第二階段：櫃台先登記家人的手機，對方註冊後自動加入（註冊仍照常要填孩子，重複依 §9 處理）
-async function addPendingMember(c, { familyId, phone, relationship, actor }) {
+// scope＝操作者的場館清單（null＝不限）。別區的帳號一律當成尚未註冊；別區家庭已登記且未過期的手機不改掛。
+async function addPendingMember(c, { familyId, phone, relationship, actor, scope = null }) {
   requireRelationship(relationship);
   const family = await lockFamily(c, familyId);
   if (family.status !== 'active') throw new FamilyError('FAMILY_FROZEN', '這個家庭目前停用中，請聯絡櫃台');
   const canonical = normalizePhone(phone);
   if (!/^09\d{8}$/.test(canonical)) throw new FamilyError('PHONE_INVALID', '請輸入 09 開頭的 10 碼手機', 400);
-  const existing = await c.query(`SELECT id FROM parents WHERE phone = $1 AND COALESCE(is_active, TRUE) = TRUE LIMIT 1`, [canonical]);
+  const existing = await c.query(
+    `SELECT id FROM parents WHERE phone = $1 AND COALESCE(is_active, TRUE) = TRUE
+        AND NOT ${venueOutsideScopeSql('primary_venue_id', 2)} LIMIT 1`,
+    [canonical, scope]
+  );
   if (existing.rowCount) throw new FamilyError('PARENT_EXISTS', '這支手機已經註冊過，請直接用「加入成員」', 409);
   const r = await c.query(
     `INSERT INTO family_pending_members (family_id, phone_canonical, relationship, created_by)
@@ -481,9 +487,14 @@ async function addPendingMember(c, { familyId, phone, relationship, actor }) {
      ON CONFLICT (phone_canonical) WHERE claimed_parent_id IS NULL
      DO UPDATE SET family_id = EXCLUDED.family_id, relationship = EXCLUDED.relationship,
                    created_by = EXCLUDED.created_by, created_at = NOW(), expires_at = NOW() + INTERVAL '30 days'
+       WHERE $5::text[] IS NULL OR family_pending_members.expires_at <= NOW() OR EXISTS (
+         SELECT 1 FROM families f JOIN parents p ON p.id = f.owner_parent_id
+          WHERE f.id = family_pending_members.family_id AND NOT ${venueOutsideScopeSql('p.primary_venue_id', 5)})
      RETURNING *`,
-    [familyId, canonical, relationship, actor]
+    [familyId, canonical, relationship, actor, scope]
   );
+  // 沒回傳列＝撞到別區家庭仍有效的登記（條件在鎖住該列後判斷，併發也成立）
+  if (!r.rowCount) throw new FamilyError('PENDING_UNAVAILABLE', '這支手機目前不能預先登記，請聯絡管理員', 409);
   await audit(c, familyId, 'pending_member_added', actor, null, { phone_tail: canonical.slice(-4), relationship });
   return { result: r.rows[0], notices: [] };
 }
@@ -520,6 +531,20 @@ async function claimPendingForParent(c, { parentId, phone }) {
   if (family.status !== 'active') return null;
   const me = await loadParent(c, parentId);
   if (!LINE_UID_RE.test(String(me.line_uid || ''))) return null;
+  // 登記之前就有帳號、主館又跟家庭擁有者不同區：不自動認領。系統管理員建的登記例外；
+  // 任一方沒填館別或館別停用時照常認領。
+  const otherVenue = await c.query(
+    `SELECT 1 FROM family_pending_members fp
+       JOIN parents me ON me.id = $2 AND me.created_at < fp.created_at
+       JOIN venues mv ON mv.id = me.primary_venue_id AND mv.is_active
+       JOIN parents op ON op.id = $3 AND op.primary_venue_id <> me.primary_venue_id
+       JOIN venues ov ON ov.id = op.primary_venue_id AND ov.is_active
+                     AND (ov.pricing_zone_id = mv.pricing_zone_id) IS NOT TRUE
+      WHERE fp.id = $1
+        AND NOT EXISTS (SELECT 1 FROM admin_users au WHERE 'admin:' || au.id = fp.created_by AND au.role = 'admin')`,
+    [pending.id, parentId, family.owner_parent_id]
+  );
+  if (otherVenue.rowCount) return null;
   const proof = await familyIdentityPairs(c, parentId, pending.family_id);
   if (!proof.some((pair) => pair.same_birth_date)) return null;
   const added = await addMember(c, { familyId: pending.family_id, parentId, relationship: pending.relationship, actor });

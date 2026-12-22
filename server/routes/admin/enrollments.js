@@ -1046,6 +1046,12 @@ router.patch('/:id', requireAdminAuth, requireResource('enrollments'), async (re
   }
 });
 
+// 付款單是原子操作單位：任一子訂單不在操作者場館範圍（含未填場館）就不能寫。
+async function checkoutInScope(client, req, checkoutId) {
+  const { rows } = await client.query('SELECT venue_id FROM admin_enrollments WHERE checkout_id = $1', [checkoutId]);
+  return rows.every((row) => isVenueInScope(req, row.venue_id));
+}
+
 // 對帳改由「行政櫃檯(staff)」處理（原僅 admin/manager）。退費(F-R04) 不在此調整範圍。
 router.post('/:id/reconcile', requireAdminAuth, requireResource('reconcile'), async (req, res) => {
   const client = await pool.connect();
@@ -1082,6 +1088,11 @@ router.post('/:id/reconcile', requireAdminAuth, requireResource('reconcile'), as
     if (!isVenueInScope(req, cur.rows[0].venue_id)) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: '此報名不在您的場館範圍內' });
+    }
+    // 對帳會一併寫付款單層級的發票與狀態：同一付款單的子訂單要全部在範圍內。
+    if (cur.rows[0].checkout_id && !(await checkoutInScope(client, req, cur.rows[0].checkout_id))) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: '此付款單含有您無權對帳的場館' });
     }
     if (cur.rows[0].status !== 'pending_payment') {
       await client.query('ROLLBACK');
@@ -1723,6 +1734,11 @@ router.post('/:id/return-for-fix', requireAdminAuth, requireResource('reconcile'
     if (!isVenueInScope(req, row.venue_id)) {
       await client.query('ROLLBACK');
       return res.status(403).json({ error: '此報名不在您的場館範圍內' });
+    }
+    // 退回補件會一併清掉付款單的付款資料：同一付款單的子訂單要全部在範圍內。
+    if (row.checkout_id && !(await checkoutInScope(client, req, row.checkout_id))) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: '此付款單含有您無權退回補件的場館' });
     }
     // 已對帳成立（confirmed）或已退費的單不可退回補件——那要走退費流程，不是補件。
     if (!['pending_payment', 'cancelled'].includes(row.status)) {

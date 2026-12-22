@@ -52,10 +52,22 @@ function venueScope(req) {
 // 給報表頁的篩選下拉用：manager 可呼叫的輕量教練清單（admin staff 端點需 admin role）
 router.get('/coach-options', async (req, res) => {
   try {
+    // 非 admin 只列自己場館的教練（歸屬條件同 staff.js 的 GET /coaches）。
+    // 報表一律排除待分配教練，選單也不列。
+    const scope = getScopedVenueIds(req);
     const r = await pool.query(
-      `SELECT id, name FROM coaches
-        WHERE is_active IS NOT FALSE AND COALESCE(is_placeholder, FALSE) = FALSE
-        ORDER BY name`
+      `SELECT c.id, c.name FROM coaches c
+        WHERE c.is_active IS NOT FALSE AND COALESCE(c.is_placeholder, FALSE) = FALSE
+          ${scope ? `AND (
+            EXISTS (SELECT 1 FROM coach_venues cv WHERE cv.coach_id = c.id AND cv.venue_id = ANY($1::text[]))
+            OR EXISTS (SELECT 1 FROM admin_staff s
+                        WHERE s.id = c.ragic_employee_id
+                          AND (s.venue_id = ANY($1::text[])
+                               OR EXISTS (SELECT 1 FROM admin_staff_venues sv
+                                           WHERE sv.staff_id = s.id AND sv.venue_id = ANY($1::text[]))))
+          )` : ''}
+        ORDER BY c.name`,
+      scope ? [scope] : []
     );
     res.json(r.rows);
   } catch (e) { res.status(500).json({ error: e.message }); }

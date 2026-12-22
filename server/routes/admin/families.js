@@ -3,6 +3,8 @@
  *
  * 權限：沿用「(Z01) 家長 & 學員關係」的 customer-parents（新資源鍵在既有庫預設全部拒絕，見 rolePermissions）。
  * 場館範圍：manager／staff 只能處理擁有者 primary_venue_id 在自己範圍內的家庭（比照 customerParents，範圍外回 404）。
+ * 家長在範圍內、但所屬家庭的擁有者在別館：/by-parent 讀取回 managed_elsewhere，新增成員／邀請回 409；
+ * 核准申請、套用建議的結果落在這種家庭時同樣回 409（整筆回滾）。
  * 轉移擁有者限 admin。凍結功能已拿掉（擁有者 2026-09-23：「不要有凍結，功能改成解綁」）。
  *
  *  GET  /by-parent/:parentId               這位家長所在的家庭（成員、預先登記、最近異動）；
@@ -30,6 +32,7 @@ const { requireAdminAuth, isVenueInScope, getScopedVenueIds } = require('../../m
 const { requireResource, requireAction } = require('../../middlewares/requireResource');
 const { adminActorName } = require('../../services/studentAudit');
 const familyAdmin = require('../../services/familyAdmin');
+const { venueOutsideScopeSql } = require('../../services/parentVenueZone');
 const familyNotify = require('../../services/familyNotify');
 const { relationshipLabel, resolveDuplicate, ownerParentFor } = require('../../services/familyRules');
 const { normalizePhone } = require('../../services/identityNormalizer');
@@ -95,6 +98,24 @@ async function familyInScope(req, familyId) {
   return r.rowCount > 0 && isVenueInScope(req, r.rows[0].primary_venue_id);
 }
 
+const MANAGED_ELSEWHERE_MESSAGE = '這位家長的家庭由其他場館管理，請聯絡管理員';
+
+// 由別館管理＝擁有者的館別啟用中，而且跟操作者的場館都不同區。同區、沒填館別、館別停用照常。
+async function familyManagedElsewhere(req, familyId, db = pool) {
+  const r = await db.query(
+    `SELECT 1 FROM families f JOIN parents p ON p.id = f.owner_parent_id
+      WHERE f.id = $1 AND ${venueOutsideScopeSql('p.primary_venue_id', 2)}`,
+    [familyId, getScopedVenueIds(req)]
+  );
+  return r.rowCount > 0;
+}
+
+async function assertFamilyManagedHere(c, req, familyId) {
+  if (await familyManagedElsewhere(req, familyId, c)) {
+    throw new familyAdmin.FamilyError('FAMILY_OTHER_VENUE', MANAGED_ELSEWHERE_MESSAGE, 409);
+  }
+}
+
 function notFound(res) {
   return res.status(404).json({ error: '找不到這個家庭或家長', code: 'NOT_FOUND' });
 }
@@ -119,6 +140,9 @@ router.get('/by-parent/:parentId', async (req, res) => {
       return res.json({ family: null, pending_family_id: pendingId, invites: open.map(shapeInvite) });
     }
     const familyId = m.rows[0].family_id;
+    if (await familyManagedElsewhere(req, familyId)) {
+      return res.json({ family: null, pending_family_id: null, invites: [], managed_elsewhere: true });
+    }
     const f = await pool.query(`SELECT id, name, status, owner_parent_id, created_at, created_by FROM families WHERE id = $1`, [familyId]);
     const members = await pool.query(
       // line_bound：家庭記的 userId 還等於主帳號目前的 LINE（換過 LINE → false，櫃台再「加入」一次＝重新綁定）。
@@ -169,7 +193,8 @@ router.get('/by-parent/:parentId', async (req, res) => {
 const PHONE_DIGITS_SQL = "regexp_replace(normalize(COALESCE(p.phone, ''), NFKC), '\\D', '', 'g')";
 const PHONE_CANONICAL_SQL = `(CASE WHEN ${PHONE_DIGITS_SQL} LIKE '8869%' THEN '0' || SUBSTRING(${PHONE_DIGITS_SQL} FROM 4) ELSE ${PHONE_DIGITS_SQL} END)`;
 
-async function uniqueParentByPhone(c, rawPhone, { lock = false } = {}) {
+// 別館的家長一律當成查無此人：重複帳號、未綁 LINE、已有家庭等訊息都會透露這個人存在，所以要先過濾。
+async function uniqueParentByPhone(c, req, rawPhone, { lock = false } = {}) {
   const phone = normalizePhone(rawPhone);
   if (!/^09\d{8}$/.test(phone)) {
     throw new familyAdmin.FamilyError('LOOKUP_INPUT_INVALID', '請輸入 09 開頭的 10 碼手機', 400);
@@ -179,8 +204,9 @@ async function uniqueParentByPhone(c, rawPhone, { lock = false } = {}) {
      SELECT p.id, p.name, p.line_uid
        FROM parents p
       WHERE ${PHONE_CANONICAL_SQL} = $1 AND COALESCE(p.is_active, TRUE) = TRUE
+        AND ($2::text[] IS NULL OR p.primary_venue_id = ANY($2::text[]))
       LIMIT 3${lock ? ' FOR UPDATE OF p' : ''}`,
-    [phone]
+    [phone, getScopedVenueIds(req)]
   );
   if (!parents.rowCount) {
     throw new familyAdmin.FamilyError('PARENT_NOT_FOUND', '找不到這支手機的有效家長帳號', 404);
@@ -215,7 +241,7 @@ function rejectExistingMembership(membership) {
 // ── 櫃台加成員前查帳號：唯一正規化手機，姓名不作身分匹配；UID 只由伺服器資料帶出 ──
 router.get('/lookup', async (req, res) => {
   try {
-    const { parent, membership } = await uniqueParentByPhone(pool, req.query.phone);
+    const { parent, membership } = await uniqueParentByPhone(pool, req, req.query.phone);
     rejectExistingMembership(membership);
     res.json({
       found: true, parent_id: parent.id, name: parent.name,
@@ -240,9 +266,10 @@ router.post('/', async (req, res) => {
 
 // 直接添加只接受手機，並在寫入交易內重新查核；lookup 的 parent_id／UID 都不能當提交憑證。
 // parent_id 只保留給成員列表的既有同家庭成員 LINE 重新綁定，不可用來任意指定新成員。
-async function resolveMemberParent(c, body, { familyId, allowRebind = false } = {}) {
+async function resolveMemberParent(c, req, { familyId, allowRebind = false } = {}) {
+  const { body } = req;
   if (body?.phone) {
-    const { parent, membership } = await uniqueParentByPhone(c, body.phone, { lock: true });
+    const { parent, membership } = await uniqueParentByPhone(c, req, body.phone, { lock: true });
     rejectExistingMembership(membership);
     return parent.id;
   }
@@ -269,7 +296,7 @@ async function resolveMemberParent(c, body, { familyId, allowRebind = false } = 
 router.post('/:id/members', async (req, res) => {
   if (!(await familyInScope(req, req.params.id))) return notFound(res);
   await run(res, async (c) => {
-    const parentId = await resolveMemberParent(c, req.body, { familyId: req.params.id, allowRebind: true });
+    const parentId = await resolveMemberParent(c, req, { familyId: req.params.id, allowRebind: true });
     const added = await familyAdmin.addMember(c, {
       familyId: req.params.id, parentId, relationship: req.body?.relationship, actor: actorOf(req),
     });
@@ -287,7 +314,9 @@ router.post('/by-parent/:parentId/invites', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const familyId = (await familyAdmin.activeMembership(client, ownerId, { lock: true }))?.family_id
+    const membership = await familyAdmin.activeMembership(client, ownerId, { lock: true });
+    if (membership) await assertFamilyManagedHere(client, req, membership.family_id);
+    const familyId = membership?.family_id
       || await familyAdmin.pendingFamilyOf(client, ownerId, { create: true, actor: actorOf(req) });
     invite = (await familyAdmin.createInvite(client, {
       familyId, relationship: req.body?.relationship || null, actor: actorOf(req),
@@ -317,7 +346,8 @@ router.post('/by-parent/:parentId/members', async (req, res) => {
   if (!(await parentInScope(req, ownerId))) return notFound(res);
   await run(res, async (c) => {
     const familyId = await familyAdmin.familyIdForParent(c, ownerId, { actor: actorOf(req) });
-    const parentId = await resolveMemberParent(c, req.body, { familyId });
+    await assertFamilyManagedHere(c, req, familyId);
+    const parentId = await resolveMemberParent(c, req, { familyId });
     if (parentId === ownerId) throw new familyAdmin.FamilyError('SELF_MEMBER', '不能把這位家長加成自己的家人', 400);
     const added = await familyAdmin.addMember(c, {
       familyId, parentId, relationship: req.body?.relationship || null, actor: actorOf(req),
@@ -361,6 +391,7 @@ router.post('/:id/pending-members', async (req, res) => {
   if (!(await familyInScope(req, req.params.id))) return notFound(res);
   await run(res, (c) => familyAdmin.addPendingMember(c, {
     familyId: req.params.id, phone: req.body?.phone, relationship: req.body?.relationship, actor: actorOf(req),
+    scope: getScopedVenueIds(req),
   }), '預先登記失敗');
 });
 
@@ -392,7 +423,7 @@ router.get('/suggestions', async (req, res) => {
           AND NOT EXISTS (
             SELECT 1 FROM family_members x JOIN family_members y ON y.family_id = x.family_id
              WHERE x.parent_id = a.parent_id AND y.parent_id = b.parent_id AND x.status = 'active' AND y.status = 'active')
-          AND ($1::text[] IS NULL OR pa.primary_venue_id = ANY($1::text[]) OR pb.primary_venue_id = ANY($1::text[]))
+          AND ($1::text[] IS NULL OR (pa.primary_venue_id = ANY($1::text[]) AND pb.primary_venue_id = ANY($1::text[])))
         ORDER BY a.name
         LIMIT 200`,
       [scope]
@@ -423,13 +454,18 @@ router.post('/suggestions/apply', async (req, res) => {
   for (const row of owners.rows) {
     if (!(await parentInScope(req, row.parent_id))) return notFound(res);
   }
-  await run(res, (c) => familyAdmin.applySuggestion(c, {
-    studentAId: a, studentBId: b,
-    memberRelationship: req.body?.member_relationship,
-    ownerRelationship: req.body?.owner_relationship || null,
-    ownerParentId: req.body?.owner_parent_id || null,
-    actor: actorOf(req), actorRole: req.adminUser?.role,
-  }), '建立家庭失敗');
+  await run(res, async (c) => {
+    const out = await familyAdmin.applySuggestion(c, {
+      studentAId: a, studentBId: b,
+      memberRelationship: req.body?.member_relationship,
+      ownerRelationship: req.body?.owner_relationship || null,
+      ownerParentId: req.body?.owner_parent_id || null,
+      actor: actorOf(req), actorRole: req.adminUser?.role,
+    });
+    // 擁有者可能早已是別館家庭的成員：結果家庭不歸本館管理就整筆回滾
+    await assertFamilyManagedHere(c, req, out.result.family_id);
+    return out;
+  }, '建立家庭失敗');
 });
 
 // ── 家長送來的合併申請（§14）─────────────────────────────────────────────────
@@ -485,9 +521,13 @@ async function requestInScope(req, requestId) {
 
 router.post('/requests/:id/approve', async (req, res) => {
   if (!(await requestInScope(req, req.params.id))) return notFound(res);
-  await run(res, (c) => familyAdmin.approveRequest(c, {
-    requestId: req.params.id, actor: actorOf(req), actorRole: req.adminUser?.role,
-  }), '核准失敗');
+  await run(res, async (c) => {
+    const out = await familyAdmin.approveRequest(c, {
+      requestId: req.params.id, actor: actorOf(req), actorRole: req.adminUser?.role,
+    });
+    await assertFamilyManagedHere(c, req, out.result.family_id);
+    return out;
+  }, '核准失敗');
 });
 
 router.post('/requests/:id/reject', async (req, res) => {

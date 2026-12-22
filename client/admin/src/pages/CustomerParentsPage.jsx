@@ -13,6 +13,7 @@ import { customerParentsApi } from '../api/customers';
 import { familiesApi } from '../api/families';
 import { venuesApi } from '../api/venues';
 import { formatTWDateTime } from '../utils/format';
+import { familyCell } from '../utils/familyCell.mjs';
 
 // 預設只看啟用中：active 鏡像政策上只收「已綁 LINE UID」的登入會員，
 // 歷史未綁殘留列都已停用，預設不再攤在清單裡（要查可切「全部／已停用」）。
@@ -178,17 +179,18 @@ export default function CustomerParentsPage() {
         </button>
       ) : <span className="text-gray-300">—</span>
     ) },
-    { key: 'family', label: '家庭', render: (r) => (
-      r.family ? (
+    { key: 'family', label: '家庭', render: (r) => {
+      const cell = familyCell(r.family);
+      return cell ? (
         <div className="whitespace-nowrap text-xs">
-          <div className="font-medium text-gray-700">{r.family.owner_name || '—'}的家庭・{r.family.size} 人</div>
+          <div className="font-medium text-gray-700">{cell.title}</div>
           <div className="space-x-1">
-            {r.family.role === 'owner' && <span className="text-gray-400">擁有者</span>}
-            {!r.family.line_bound && <StatusBadge tone="amber">LINE 需重新綁定</StatusBadge>}
+            {cell.owner && <span className="text-gray-400">擁有者</span>}
+            {cell.rebind && <StatusBadge tone="amber">LINE 需重新綁定</StatusBadge>}
           </div>
         </div>
-      ) : <span className="text-gray-300">—</span>
-    ) },
+      ) : <span className="text-gray-300">—</span>;
+    } },
     { key: 'active', label: '狀態', className: 'text-center', render: (r) => (
       <StatusBadge tone={r.is_active ? 'green' : 'errorSoft'}>{r.is_active ? '啟用中' : '已停用'}</StatusBadge>
     ) },

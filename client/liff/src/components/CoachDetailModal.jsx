@@ -14,7 +14,7 @@ import { formatPlainDate } from '../utils/format';
  * 介紹圖片的權限在後端分角色：教練本人看得到全部（含未發布的），其他登入者只看得到
  * 「介紹已發布」的教練的圖。前端不必再判一次，拿到什麼就畫什麼。
  */
-export default function CoachDetailModal({ coach, venueNames = [], onClose, onSelect, priceLabel, priceNote }) {
+export default function CoachDetailModal({ coach, venueId, venueNames = [], onClose, onSelect, priceLabel, priceNote }) {
   const guide = useCoachGuideDemo();
   const [media, setMedia] = useState(null);
   const [idx, setIdx] = useState(0);
@@ -29,11 +29,11 @@ export default function CoachDetailModal({ coach, venueNames = [], onClose, onSe
       .then((d) => alive && setMedia(Array.isArray(d) ? d : []))
       .catch(() => alive && setMedia([]));
     // 與家長首頁同一支：自動套用、不需輸入代碼的那些。附加資訊，失敗就不顯示。
-    promotionsApi.list()
+    promotionsApi.list(venueId)
       .then((d) => alive && setPromos(Array.isArray(d) ? d : []))
       .catch(() => alive && setPromos([]));
     return () => { alive = false; };
-  }, [coach?.id, guide]);
+  }, [coach?.id, venueId, guide]);
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
