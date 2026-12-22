@@ -23,7 +23,7 @@ const REASON = {
   STUDENT_COUNT_MISMATCH: '學員人數和組別不符', COACH_NOT_UNIQUE: '新系統找不到唯一一位同名的在職教練',
   VENUE_INVALID: '場館不存在或已停用', COUNT_MISMATCH: '上課紀錄筆數＋剩餘堂數要等於總堂數', NO_REMAINING: '沒有剩餘堂數，不用轉',
   FAMILY_NOT_MATCHED: '家長還沒用這支手機加入並綁定 LINE、名下沒有完全同名的學員，或櫃台正在處理',
-  ORDER_EXISTS: '這包轉過的訂單已取消，請櫃台處理', RUN_LIMIT: '超過一次 50 包的上限，正式轉完這批再處理',
+  ORDER_EXISTS: '這包轉過的訂單已取消或退費，不會再自動轉，請櫃台處理', RUN_LIMIT: '超過一次 50 包的上限，正式轉完這批再處理',
 };
 const issue = (code) => ({ code, message: REASON[code] || '需要人工處理' });
 
@@ -164,9 +164,12 @@ async function listPackages(venueId) {
     `SELECT p.seq, p.coach, p.course_type, p.total_sessions, p.used_sessions, p.remaining_sessions
        FROM yz_legacy_packages p JOIN yz_legacy_package_meta m ON m.seq = p.seq
       WHERE m.venue_id = $1 AND p.seq ~ $2 ORDER BY p.seq`, [venueId, `^${VENUE_PREFIX[venueId]}[0-9]{9}$`]);
-  const built = await builtMap(pool, rows.map((r) => r.seq));
+  const seqs = rows.map((r) => r.seq);
+  const [built, locked] = [await builtMap(pool, seqs), await lockedSeqs(pool, seqs)];
+  // 自動轉過、訂單後來取消或退費的包不會再轉，不能算在等待中。
+  const stateOf = (seq) => (built.has(seq) ? 'transferred' : locked.has(seq) ? 'cancelled' : 'waiting');
   return rows.map(({ seq, ...r }) => ({
-    no: noFrom(seq), counter_no: seq, ...r, state: built.has(seq) ? 'transferred' : 'waiting', enrollment_id: built.get(seq)?.enrollment_id || null,
+    no: noFrom(seq), counter_no: seq, ...r, state: stateOf(seq), enrollment_id: built.get(seq)?.enrollment_id || null,
   }));
 }
 
@@ -176,11 +179,12 @@ async function transferPackages({ venueId, label, dryRun }) {
   const code = new Map(result.rows.map((r) => [noFrom(r.seq), r.code]));
   const ref = await loadReference(pool);
   const waiting = (await listPackages(venueId))
-    .filter((p) => p.state === 'waiting' && !transferred.includes(p.no))
+    .filter((p) => p.state !== 'transferred' && !transferred.includes(p.no))
     // 教練先看：轉入時是家長對上了才檢查教練，照那個順序回報會透露家長有沒有註冊。
     .map((p) => ({
       no: p.no, counter_no: p.counter_no,
-      ...(activeCoaches(ref, p.coach).length === 1 ? waitingIssue(code.get(p.no)) : issue('COACH_NOT_UNIQUE')),
+      ...(p.state === 'cancelled' ? issue('ORDER_EXISTS')
+        : activeCoaches(ref, p.coach).length === 1 ? waitingIssue(code.get(p.no)) : issue('COACH_NOT_UNIQUE')),
     }));
   if (!dryRun) await audit(pool, label, '舊課程包轉入', { venue_id: venueId, nos: transferred, errors: result.errors });
   return { transferred, waiting };

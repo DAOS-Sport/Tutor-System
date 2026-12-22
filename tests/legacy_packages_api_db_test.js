@@ -224,6 +224,17 @@ console.log('legacy_packages_api_db_test');
       const t = await call('POST', '/transfer', KEY.write, { dry_run: false });
       assert.deepEqual(t.body.transferred, [NO.sibling]);
       assert.equal(t.body.waiting.find((w) => w.no === NO.ok).code, 'ORDER_EXISTS');
+      const states = async () => Object.fromEntries((await call('GET', '', KEY.write)).body.packages.map((p) => [p.no, p.state]));
+      const cancelled = await states();
+      assert.deepEqual([cancelled[NO.ok], cancelled[NO.sibling]], ['cancelled', 'transferred']);
+      await pool.query(`UPDATE admin_enrollments SET status = 'refunded' WHERE external_order_no = $1`, [ext]);
+      assert.equal((await states())[NO.ok], 'cancelled');
+      // 教練離職也要先回「訂單已取消」：補教練並不會讓這包再轉。
+      await pool.query(`UPDATE coaches SET is_active = FALSE WHERE id::text = $1`, [coachId]);
+      try {
+        const again = (await call('POST', '/transfer', KEY.write, {})).body.waiting;
+        assert.equal(again.find((w) => w.no === NO.ok).code, 'ORDER_EXISTS');
+      } finally { await pool.query(`UPDATE coaches SET is_active = TRUE WHERE id::text = $1`, [coachId]); }
     });
 
     await check('櫃台連結的訂單退費後，這包會再轉，所以要能更正；但留著紀錄不能刪', async () => {
@@ -239,6 +250,8 @@ console.log('legacy_packages_api_db_test');
         assert.deepEqual((await call('POST', '', KEY.write, { dry_run: false, packages: fixed })).body.already_transferred, [NO.extra]);
         await pool.query(`UPDATE admin_enrollments SET status = 'refunded' WHERE id = $1`, [order]);
         assert.equal((await call('POST', '', KEY.write, { dry_run: false, packages: fixed })).body.updated, 1);
+        const list = (await call('GET', '', KEY.write)).body.packages;
+        assert.equal(list.find((p) => p.no === NO.extra).state, 'waiting');
         assert.equal((await call('DELETE', `/${NO.extra}`, KEY.write)).status, 409);
       } finally {
         await pool.query(`DELETE FROM yz_legacy_links WHERE enrollment_id = $1`, [order]);
