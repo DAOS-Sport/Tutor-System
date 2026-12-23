@@ -61,6 +61,8 @@ const UNIT = [
   'tests/dashboard_permission_test.js',
   // 角色權限 A 期（憑證即時失效）與 B、C 期（變更紀錄、動作權限）。假的 pool，不連 DB。
   'tests/admin_session_revocation_test.js',
+  // 員工中央登入：身分對應與拒絕條件。假的 pool 與本機假登入中心，不連 DB。
+  'tests/central_staff_login_test.js',
   'tests/permission_audit_actions_test.js',
   'tests/error_boundary_test.js',
   // 測試套件本身的體檢。放第一個：它抓的是「其他測試有沒有在說謊」，

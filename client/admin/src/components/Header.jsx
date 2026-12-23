@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { roleLabel } from '../utils/format';
 import StatusBadge from './StatusBadge';
 import ChangePasswordModal from './ChangePasswordModal';
+import { submitCentralLogout } from '../api/centralAuth.js';
 
 const ROLE_TONE = { admin: 'primary', manager: 'teal', staff: 'gold' };
 
@@ -15,6 +16,8 @@ export default function Header({ onOpenNav }) {
   const [openPwd, setOpenPwd] = useState(false);
 
   const onLogout = () => {
+    // 中央登入的人直接換頁登出；先改畫面狀態會讓登入頁在登出完成前又把人登回來。
+    if (user?.central) return submitCentralLogout();
     logout();
     toast.info('已登出');
     nav('/login', { replace: true });

@@ -64,6 +64,9 @@ app.use(express.urlencoded({ extended: true }));
 const { rejectNulBytes } = require('./middlewares/rejectNulBytes');
 app.use(rejectNulBytes);
 
+// 員工中央登入（/__auth/*）。DAOS_AUTH_ 變數沒設齊時不掛任何東西。
+require('./bootstrap/daosAuth').installDaosAuth(app);
+
 // ── Routes ──────────────────────────────────
 // 超過 64 KB 的 API JSON 以 br／gzip 回傳（例如桌機一次載入全部報名）。
 app.use('/api', require('./middlewares/compressJson').compressLargeJson());
@@ -303,7 +306,7 @@ app.use((err, req, res, next) => {
 });
 
 // ── WebSocket (聊天室) ───────────────────────
-initWebSocket(server);
+initWebSocket(server, app.locals);
 
 const PORT = process.env.PORT || 3000;
 
