@@ -28,7 +28,7 @@ const DIR = path.resolve(__dirname, '../server/routes/admin');
 // 允許沒有角色閘門的端點。每一項都要寫得出理由。
 const ALLOWED = {
   'auth.js': {
-    routes: ['POST /login', 'POST /change-password'],
+    routes: ['GET /session', 'POST /login', 'POST /change-password'],
     why: '登入與換密碼本身就是取得身分的過程，不可能先要求身分。',
   },
   'rolePermissions.js': {

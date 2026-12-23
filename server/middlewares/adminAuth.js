@@ -19,6 +19,7 @@ const DEV_FALLBACK_SECRET = '__DEV_ONLY_admin_jwt_fallback__';
 // 場館範圍再由 getScopedVenueIds / isVenueInScope 統一判定；manager 不是全館 admin。
 // 能登入後台的角色以 constants/roles 的 backoffice 旗標為準。
 const { BACKOFFICE_ROLES } = require('../constants/roles');
+const { hasStaffCookie, isSameSite } = require('../bootstrap/daosAuth');
 
 let warnedFallback = false;
 function getSecret() {
@@ -48,7 +49,38 @@ function signToken(payload, opts = {}) {
   });
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * 員工中央登入：身分只認中央 cookie，用員工編號對到既有 admin_users 列，
+ * req.adminUser 的形狀與 JWT payload 相同。撤銷、到期、未開通都不改看 Bearer。
+ */
+function requireCentralAdmin({ auth, siteOrigin }, req, res, next) {
+  const reject = (status, error, code) => res.status(status).json({ error, code, centralLogin: true });
+  auth.identify(req, res, async (identifyError) => {
+    try {
+      if (identifyError) throw identifyError;
+      if (!req.staff) return reject(401, '登入已過期，請重新登入', 'LOGIN_REQUIRED');
+      if (!SAFE_METHODS.has(req.method) && !isSameSite(req.headers, siteOrigin)) {
+        return reject(403, '請求來源不是本站，已拒絕', 'INVALID_ORIGIN');
+      }
+      // 延遲載入的理由同 checkSession。
+      // eslint-disable-next-line global-require
+      const user = await require('../services/adminSession').centralUser(req.staff.employeeCode);
+      if (!user) return reject(403, '尚未在家教系統開通，請主管開通', 'CENTRAL_NOT_PROVISIONED');
+      req.adminUser = user;
+      req.adminZoneVenueIds = await selectedZoneVenueIds(req);
+    } catch (err) {
+      console.error('[adminAuth] 驗證登入狀態失敗：', err.message);
+      return reject(503, '暫時無法確認登入狀態，請稍後再試', 'AUTH_CHECK_UNAVAILABLE');
+    }
+    return next();
+  });
+}
+
 function requireAdminAuth(req, res, next) {
+  const central = req.app?.locals?.daosAuth;
+  if (central && hasStaffCookie(req.headers)) return requireCentralAdmin(central, req, res, next);
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Missing bearer token' });

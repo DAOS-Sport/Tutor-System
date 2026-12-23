@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { authApi } from '../api/auth';
+import {
+  centralLoginUrl, clearCentralAttempt, fetchCentralSession, startCentralLogin, submitCentralLogout,
+} from '../api/centralAuth.js';
 import { USE_MOCK } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -31,6 +34,35 @@ export default function LoginPage() {
     } catch { /* noop */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 員工中央登入有啟用時自動導過去；?legacy=1 留在原帳密登入。
+  const [central, setCentral] = useState(null);
+  useEffect(() => {
+    if (USE_MOCK || isAuthed) return undefined;
+    let alive = true;
+    fetchCentralSession().then(({ status, body }) => {
+      if (!alive || !body?.centralLogin) return;
+      const path = safeAppPath(loc.state?.from) || peekStoredReturnTo() || '/dashboard';
+      const query = new URLSearchParams(loc.search);
+      const retry = centralLoginUrl(path);
+      if (status === 200) {
+        clearCentralAttempt();
+        setUser(body.user);
+      } else if (status === 403) {
+        setCentral({ message: body.error, blocked: true });
+      } else if (status !== 401) {
+        setCentral({ message: body.error || '中央登入暫時無法使用。' });
+      } else if (query.get('central') === 'down') {
+        setCentral({ message: '目前連不上登入中心。請稍後再試，或改用原帳號密碼登入。', retry });
+      } else if (query.get('central') === 'denied') {
+        setCentral({ message: '這個帳號沒有此系統權限。請換帳號，或改用原帳號密碼登入。', retry });
+      } else if (query.get('legacy') !== '1' && !startCentralLogin(path)) {
+        setCentral({ message: '登入沒有完成。請再試一次，或改用原帳號密碼登入。', retry });
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthed]);
 
   // 已登入又進到 /login（例如另一個分頁已經登入）：一樣回原頁，並清掉暫存。
   useEffect(() => { if (isAuthed) clearStoredReturnTo(); }, [isAuthed]);
@@ -82,7 +114,19 @@ export default function LoginPage() {
           <div className="mt-1 text-sm text-gray-500">夢想體育學院 · 家教課程系統</div>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4">
+        {central ? (
+          <div className="mb-4 rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+            <div>{central.message}</div>
+            {central.retry ? (
+              <a href={central.retry} className="mt-2 inline-block font-bold text-brand-primary underline">用 Google 登入</a>
+            ) : null}
+            {central.blocked ? (
+              <button type="button" onClick={submitCentralLogout} className="mt-2 font-bold text-brand-primary underline">換帳號登入</button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <form onSubmit={onSubmit} className="space-y-4" hidden={central?.blocked}>
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700">帳號</label>
             <input

@@ -18,6 +18,7 @@ const {
 } = require('../../services/coachVenueScope');
 
 const adminSession = require('../../services/adminSession');
+const { hasStaffCookie } = require('../../bootstrap/daosAuth');
 
 const router = express.Router();
 
@@ -260,6 +261,28 @@ async function _counterStaffDefaultLogin(username, password) {
   return upsert.rows[0] || null;
 }
 
+/**
+ * 前端問「中央登入有沒有啟用、現在是誰」。沒啟用回 { centralLogin: false }；
+ * 啟用但沒有中央身分回 401；未開通回 403。
+ * user.token 只是佔位字串（前端各處以它判斷已登入），帶中央 cookie 時伺服器不看它。
+ */
+router.get('/session', (req, res) => {
+  const central = req.app.locals.daosAuth;
+  if (!central) return res.json({ centralLogin: false });
+  if (!hasStaffCookie(req.headers)) return res.status(401).json({ centralLogin: true });
+  return requireAdminAuth(req, res, () => {
+    const u = req.adminUser;
+    res.json({
+      centralLogin: true,
+      user: {
+        id: u.sub, username: u.username, name: u.name, role: u.role,
+        venue_id: u.venue_id, venue_ids: u.venue_ids, staff_id: u.staff_id,
+        must_change_credentials: false, token: 'central', central: true,
+      },
+    });
+  });
+});
+
 router.post('/login', async (req, res) => {
   try {
     // 取真實用戶 IP。原本只讀 req.ip，而 app 沒有設 trust proxy —— 在 Replit
@@ -383,7 +406,8 @@ router.post('/change-password', requireAdminAuth, async (req, res) => {
       venue_ids: cur.venue_ids,
       av: upd.rows[0].auth_version,
     });
-    res.json({ ok: true, username: upd.rows[0].username, must_change_credentials: false, token });
+    // 中央登入的請求不換發舊憑證。
+    res.json({ ok: true, username: upd.rows[0].username, must_change_credentials: false, token: req.staff ? undefined : token });
   } catch (err) {
     console.error('[admin/auth/change-password]', err);
     res.status(500).json({ error: '修改密碼失敗' });

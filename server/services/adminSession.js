@@ -44,9 +44,7 @@ function effectiveLoginUser(row) {
   return require('../routes/admin/auth')._effectiveLoginUser(row);
 }
 
-async function _query(userId) {
-  const r = await pool.query(
-    `SELECT u.id, u.username, u.name, u.role, u.venue_id, u.is_active,
+const USER_QUERY = `SELECT u.id, u.username, u.name, u.role, u.venue_id, u.is_active,
             COALESCE(u.auth_version, 1) AS auth_version,
             u.staff_id, s.role AS staff_role,
             s.is_counter, s.is_coach, s.is_lifeguard,
@@ -54,10 +52,11 @@ async function _query(userId) {
                             WHERE r.staff_id = s.id), '{}') AS manual_roles,
             ${ADMIN_USER_VENUE_IDS_SELECT} AS venue_ids
        FROM admin_users u
-       LEFT JOIN admin_staff s ON s.id = u.staff_id
-      WHERE u.id = $1`,
-    [String(userId)]
-  );
+       LEFT JOIN admin_staff s ON s.id = u.staff_id`;
+
+async function _query(userId) {
+  const r = await pool.query(`${USER_QUERY}
+      WHERE u.id = $1`, [String(userId)]);
   const row = r.rows[0];
   if (!row) return null;
   const login = effectiveLoginUser(row);
@@ -121,4 +120,31 @@ async function checkToken(payload) {
   return null;
 }
 
-module.exports = { checkToken, snapshot, invalidate, sameVenues, TTL_MS };
+/**
+ * 員工中央登入：用員工編號找既有的後台帳號列，回傳與 JWT payload 相同的形狀。
+ * 沒有列、已停用、沒有後台身分一律回 null；這裡不建列、不改列。不快取。
+ */
+async function centralUser(employeeCode) {
+  const code = String(employeeCode || '').trim();
+  if (!code) return null;
+  const r = await pool.query(`${USER_QUERY}
+      WHERE UPPER(TRIM(u.staff_id)) = UPPER($1)
+      ORDER BY (u.id = 'U_' || u.staff_id) DESC, u.id
+      LIMIT 1`, [code]);
+  const row = r.rows[0];
+  if (!row || row.is_active === false) return null;
+  const login = effectiveLoginUser(row);
+  if (!login) return null;
+  const venueIds = cleanVenueList(row.venue_ids).sort();
+  return {
+    sub: row.id,
+    username: row.username,
+    name: row.name,
+    role: login.role,
+    venue_id: venueIds[0] || row.venue_id || null,
+    venue_ids: venueIds,
+    staff_id: row.staff_id,
+  };
+}
+
+module.exports = { centralUser, checkToken, snapshot, invalidate, sameVenues, TTL_MS };

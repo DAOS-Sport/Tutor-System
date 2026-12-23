@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { fetchCentralSession } from '../api/centralAuth.js';
+import { USE_MOCK } from '../api/client';
 
 const AuthContext = createContext(null);
 const STORAGE_KEY = 'daos.admin.user';
@@ -22,6 +24,16 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => setUser(null);
+
+  // 員工中央登入有啟用時，以伺服器回答的身分為準（蓋掉瀏覽器裡的舊登入）。
+  useEffect(() => {
+    if (USE_MOCK) return;
+    fetchCentralSession().then(({ status, body }) => {
+      if (!body?.centralLogin) return;
+      if (status === 200) setUser(body.user);
+      else if (status === 403 || (status === 401 && loadFromStorage()?.central)) setUser(null);
+    });
+  }, []);
 
   useEffect(() => {
     function onStorage(e) {

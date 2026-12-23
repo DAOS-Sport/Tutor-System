@@ -27,6 +27,7 @@ const { canAccess } = require('./chatRooms');
 const { getSecret, demoTokenAllowed } = require('../middlewares/parentAuth');
 const { pool } = require('../models/db');
 const { cleanVenueList } = require('./coachVenueScope');
+const { hasStaffCookie, isSameSite } = require('../bootstrap/daosAuth');
 
 const rooms = new Map(); // roomId → Set<ws>
 // Task #60：後台事件總線（簽到等即時推播給所有已登入後台 client）
@@ -63,7 +64,20 @@ function _broadcast(roomId, payload, exclude = null) {
   }
 }
 
-function initWebSocket(server) {
+/** 帶中央 cookie 的後台連線：回傳帳號列與到期時間；撤銷、到期、未開通、跨站回 null。 */
+async function _centralSocketUser({ auth, siteOrigin }, headers) {
+  const staff = auth.readStaff(headers);
+  if (!staff || !isSameSite(headers, siteOrigin)) return null;
+  try {
+    const user = await require('./adminSession').centralUser(staff.employeeCode);
+    return user && { ...user, expiresAt: staff.expiresAt };
+  } catch (err) {
+    console.error('[websocket] 驗證登入狀態失敗：', err.message);
+    return null;
+  }
+}
+
+function initWebSocket(server, locals = {}) {
   // 兩個 path 共用同一個 http server → 用 noServer + 手動 upgrade 路由（避免雙重 upgrade listener 衝突）
   const wss = new WebSocket.Server({ noServer: true });
   // Task #60：後台事件總線（簽到 list 即時推播）。獨立 path 避開既有 chat-room 授權邏輯。
@@ -81,6 +95,14 @@ function initWebSocket(server) {
   });
   wssAdmin.on('connection', async (ws, req) => {
     let payload;
+    const central = locals.daosAuth;
+    if (central && hasStaffCookie(req.headers)) {
+      payload = await _centralSocketUser(central, req.headers);
+      if (!payload) return ws.close(4001, 'Session no longer valid');
+      if (!['admin','staff'].includes(payload.role)) return ws.close(4003, 'Unsupported token');
+      const expiry = setTimeout(() => ws.close(4001, 'Session expired'), payload.expiresAt - Date.now());
+      ws.on('close', () => clearTimeout(expiry));
+    } else {
     try {
       const url = new URL(req.url, 'http://localhost');
       const token = url.searchParams.get('token');
@@ -95,6 +117,7 @@ function initWebSocket(server) {
     // 角色權限 A 期：與 requireAdminAuth 同一套比對 —— 已停用、改過密碼、
     // 身分或場館被調整的舊憑證不能再接上即時通知。
     if (!(await _adminSessionOk(payload))) return ws.close(4001, 'Session no longer valid');
+    }
     ws.adminRole = payload.role;
     // Task #90：支援多場館員工 — 收 venue_ids 陣列；舊 token 退回 [venue_id]
     ws.adminVenueIds = cleanVenueList(payload.venue_ids || (payload.venue_id ? [payload.venue_id] : []));
@@ -130,6 +153,8 @@ function initWebSocket(server) {
     else if (payload.type === 'coach') { role = 'coach'; userId = payload.coachId; }
     else if (payload.role && ['admin', 'staff'].includes(payload.role)) {
       // admin token 走 routes/admin/auth.js 簽發，payload.role/venue_id 帶角色與場館
+      // 帶中央 cookie 的請求不認舊後台憑證（後台前端只用 /ws/admin）。
+      if (locals.daosAuth && hasStaffCookie(req.headers)) return ws.close(4001, 'Invalid token');
       if (!(await _adminSessionOk(payload))) return ws.close(4001, 'Session no longer valid');
       role = payload.role;
       userId = payload.sub || null;
