@@ -7,13 +7,12 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { isValidTWPhone } from '../utils/format';
 import { takeAfterAuth, clearAfterAuth } from '../utils/afterAuth';
+import { startLineLogin } from '../utils/lineRelogin.mjs';
 import LoadingSpinner from '../components/LoadingSpinner';
 
 const MANUAL_LOGOUT_KEY = 'daos.manualLogout';
 import { USE_MOCK } from '../api/client';
 
-// 只刷一次 LINE token 的旗標（避免過期 token → 刷新 → 又過期的無限跳轉）
-const TOKEN_REFRESH_KEY = 'daos.liff.tokenRefreshed';
 // 屬「id_token 本身有問題（過期/驗證失敗/缺）」的錯誤碼——可用 liff.login 重新取 token 自救
 const TOKEN_ERR_CODES = ['LINE_TOKEN_EXPIRED', 'LINE_VERIFY_FAILED', 'LINE_ID_TOKEN_REQUIRED'];
 // LINE 身分本身不可用時，手機頁使用中性文案，避免顯示「LINE 身分已驗證」。
@@ -32,18 +31,10 @@ function tryGetLineIdToken() {
   return null;
 }
 
-// 快取的 id_token 過期/驗證失敗 → 用 liff.login 取一顆新的（只刷一次，避免無限跳轉）。
-// 尊重「不要自動登出人」：只做 login（刷新），絕不呼叫 liff.logout。
-// 只在「確實還在 LINE session 內」才刷新，避免 dev/mock/外部瀏覽器誤觸發轉址。
-// 回傳 true 表示已啟動轉址（呼叫端應直接 return）。
-function tryRefreshLineToken() {
-  try {
-    if (typeof window !== 'undefined' && sessionStorage.getItem(TOKEN_REFRESH_KEY)) return false;
-    if (!(liff && typeof liff.login === 'function' && liff.isLoggedIn && liff.isLoggedIn())) return false;
-    sessionStorage.setItem(TOKEN_REFRESH_KEY, '1');
-    liff.login({ redirectUri: window.location.href });
-    return true;
-  } catch { return false; }
+// 沒有可用的 id_token → 用 liff.login 取一顆新的。只做 login（刷新），絕不呼叫 liff.logout。
+// 回傳 true 表示已啟動轉址（呼叫端應直接 return）。規則見 utils/lineRelogin.mjs。
+function tryRefreshLineToken({ byUser = false } = {}) {
+  return startLineLogin(liff, { storage: window.sessionStorage, href: window.location.href, byUser });
 }
 
 // 家長 / 教練端 LIFF App ID（由 Vite env 注入；與 main.jsx 同一來源）
@@ -223,7 +214,7 @@ export default function LoginPage() {
         return;
       }
       if (!tk) {
-        // 有 LINE session 卻取不到 id_token（多半是快取過期）→ 先自動刷新一次，
+        // 取不到 id_token（快取過期，或一般瀏覽器還沒登入 LINE）→ 先自動轉去 LINE 登入一次，
         // 成功會轉址離開本頁；失敗（或非 LINE 環境）才停在手機輸入頁並顯示錯誤訊息。
         if (tryRefreshLineToken()) return;
         clearAfterAuth();
@@ -278,6 +269,7 @@ export default function LoginPage() {
     try {
       const tk = idToken || tryGetLineIdToken();
       if (!tk && !USE_MOCK) {
+        if (tryRefreshLineToken({ byUser: true })) return;
         setParentState('manual');
         toast.error('LINE 驗證失敗：請重新開啟 LIFF 或稍後再試。');
         return;
@@ -324,6 +316,7 @@ export default function LoginPage() {
     try {
       const tk = idToken || tryGetLineIdToken();
       if (!tk && !USE_MOCK) {
+        if (tryRefreshLineToken({ byUser: true })) return;
         setParentState('manual');
         toast.error('LINE 驗證失敗：請重新開啟 LIFF 或稍後再試。');
         return;
