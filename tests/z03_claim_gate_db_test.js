@@ -801,6 +801,137 @@ async function cleanup() {
       assert.deepEqual(await appended(f), ['鄭巳巳']);
     });
 
+    // ── 竹科兩步註冊（Owner 2026-12-24）：Ragic 必填一次收齊；登記過的手機用學員編號（證號）連結 ──
+    await pool.query(`INSERT INTO venues (id, name) VALUES ('E','新竹科學園區') ON CONFLICT (id) DO NOTHING`);
+    ragic.getParentByLineUid = async () => null; // 全新手機會唯讀查一次 Ragic 有沒有這個 LINE
+    const authPost = async (route, body, asUid) => {
+      currentUid = asUid;
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/auth/${route}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id_token: `tok-${crypto.randomUUID()}`, ...body }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const quick = (phone, students, { asUid = uid(), parent = {} } = {}) => {
+      if (!made.phones.includes(phone)) made.phones.push(phone);
+      return authPost('parent-register-line', {
+        parent: { name: '竹科測試家長', phone, email: 'zhuke@example.test', gender: '生理女', primary_venue_id: 'E', ...parent },
+        students: students.map((s) => ({ birth_date: '2018-01-02', gender: '生理女', blood_type: '不清楚', ...s })),
+      }, asUid);
+    };
+    const lookup = (phone, code, { asUid = uid(), venueId = 'E' } = {}) =>
+      authPost('legacy-student-code', { venue_id: venueId, code, phone }, asUid);
+    const link = (phone, name, id, asUid = uid()) => authPost('parent-bind-phone', {
+      phone, claim: { student_name: name, phone, parent_name: '竹科測試家長', parent_email: 'link@example.test', student_id_number: id },
+    }, asUid);
+    const prebuiltParent = async (phone, student) => {
+      made.phones.push(phone);
+      const id = (await pool.query(`INSERT INTO parents (phone, name, primary_venue_id, is_active) VALUES ($1,'預建竹科家長','E',TRUE) RETURNING id`, [phone])).rows[0].id;
+      await pool.query(`INSERT INTO students (parent_id, name, id_number, is_active) VALUES ($1,$2,$3,TRUE)`, [id, student.name, student.id || null]);
+      return id;
+    };
+    const boundUid = async (id) => (await pool.query(`SELECT line_uid FROM parents WHERE id=$1`, [id])).rows[0].line_uid;
+
+    await t('Q1 竹科填齊必填就註冊成功，下次用 LINE 直接登入', async () => {
+      const asUid = uid();
+      const phone = `0991${suffix}`;
+      const r = await quick(phone, [{ name: '林小竹', id_number: 'F100000471' }], { asUid });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual(await kids({ phone }), ['林小竹']);
+      assert.equal((await authPost('parent-line-login', {}, asUid)).body.status, 'logged_in');
+    });
+
+    await t('Q2 竹科也不能缺 Ragic 必填；自稱竹科不能略過預建家長的證號核對', async () => {
+      const phone = `0992${suffix}`;
+      const full = { name: '周小科', id_number: 'F100000471' };
+      for (const [student, parent, code] of [
+        [full, { email: '' }, 'EMAIL_REQUIRED'], [full, { gender: '' }, 'GENDER_REQUIRED'],
+        [{ ...full, id_number: '' }, {}, 'STUDENT_ID_REQUIRED'], [{ ...full, birth_date: '' }, {}, 'STUDENT_BIRTH_DATE_REQUIRED'],
+      ]) {
+        const r = await quick(phone, [student], { parent });
+        assert.deepEqual([r.status, r.body.code], [400, code]);
+      }
+      const id = await prebuiltParent(phone, { name: '周小科', id: 'F100000391' });
+      const r = await quick(phone, [full]);
+      assert.deepEqual([r.status, r.body.code], [409, 'CLAIM_VERIFICATION_FAILED']);
+      assert.equal(await boundUid(id), null);
+    });
+
+    await t('Q3 手機＋學員編號同一戶才查得到姓名；手機錯、編號錯、別館都是同一個 404', async () => {
+      const f = await family('q', { students: [{ name: '陳小安', id: 'F100000471' }, { name: '陳小平', id: 'F100000391' }] });
+      const g = await family('s', { students: [{ name: '王大明' }] });
+      const hit = await lookup(f.phone, ' f100000471 ');
+      assert.deepEqual(hit, { status: 200, body: { student_names: ['陳小安'], phone_hint: null, linkable: true } });
+      const misses = [await lookup(g.phone, 'F100000471'), await lookup(f.phone, 'A123456789'), await lookup(f.phone, '陳小安陳小安陳小安'),
+        await lookup('', 'F100000471'), await lookup(f.phone, 'F100000471', { venueId: 'B' })];
+      for (const miss of misses) assert.deepEqual(miss, { status: 404, body: { error: '查不到這個學員編號', code: 'LEGACY_CODE_NOT_FOUND' } });
+    });
+
+    await t('Q4 點選姓名就連結並登入，空白的 Email 一起補上；之後別的 LINE 查不到、也接不走', async () => {
+      const f = await family('u', { students: [{ name: '陳小安', id: 'F100000471' }] });
+      const asUid = uid();
+      const r = await link(f.phone, '陳小安', 'F100000471', asUid);
+      assert.equal(r.body.status, 'bound_and_logged_in', JSON.stringify(r.body));
+      assert.deepEqual(await kids(f), ['陳小安']);
+      const saved = (await pool.query(`SELECT line_uid, email FROM parents WHERE phone=$1`, [f.phone])).rows[0];
+      assert.deepEqual(saved, { line_uid: asUid, email: 'link@example.test' });
+      const patch = (await pool.query(`SELECT payload_reference->'profile_patch' AS p FROM ragic_sync_outbox WHERE source_record_id=$1`, [f.sourceId])).rows[0].p;
+      assert.equal(patch[ragic.FIELD.Z01.EMAIL], 'link@example.test');
+      assert.equal((await lookup(f.phone, 'F100000471')).status, 404);
+      const other = uid();
+      assert.equal((await link(f.phone, '陳小安', 'F100000471', other)).status, 409);
+      assert.equal((await pool.query(`SELECT line_uid FROM parents WHERE phone=$1`, [f.phone])).rows[0].line_uid, asUid);
+    });
+
+    await t('Q5 登記資料已有 Email 時，連結不覆蓋', async () => {
+      const f = await family('v', { students: [{ name: '陳小安', id: 'F100000471' }] });
+      await pool.query(`UPDATE ragic_z03_records SET email_raw='onfile@example.test' WHERE id=$1`, [f.id]);
+      assert.equal((await link(f.phone, '陳小安', 'F100000471')).status, 200);
+      assert.equal((await pool.query(`SELECT email FROM parents WHERE phone=$1`, [f.phone])).rows[0].email, 'onfile@example.test');
+    });
+
+    await t('Q6 登記過的手機對不上：不綁定、不透露登記資料；改對了再送就連結', async () => {
+      const f = await family('w', { students: [{ name: '陳小安', id: 'F100000471' }] });
+      const asUid = uid();
+      const wrong = await quick(f.phone, [{ name: '王大明', id_number: 'F100000391' }], { asUid });
+      assert.deepEqual([wrong.status, wrong.body.code], [409, 'CLAIM_VERIFICATION_FAILED']);
+      assert.doesNotMatch(JSON.stringify(wrong.body), /陳小安|F100000471/);
+      assert.deepEqual(await kids(f), []);
+      const right = await quick(f.phone, [{ name: '陳小安', id_number: 'F100000471' }], { asUid });
+      assert.equal(right.status, 200, JSON.stringify(right.body));
+      assert.deepEqual(await kids(f), ['陳小安']);
+    });
+
+    await t('Q7 預建家長：編號查得到姓名，補完欄位送出就連到原本那一戶，不另建學員', async () => {
+      const phone = `0993${suffix}`;
+      const id = await prebuiltParent(phone, { name: '周小科', id: 'F100000471' });
+      const asUid = uid();
+      assert.deepEqual((await lookup(phone, 'F100000471')).body.student_names, ['周小科']);
+      assert.equal((await link(phone, '周小科', 'F100000471', asUid)).body.status, 'need_registration');
+      assert.equal(await boundUid(id), null);
+      const r = await quick(phone, [{ name: '周小科', id_number: 'F100000471' }], { asUid });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(await boundUid(id), asUid);
+      assert.deepEqual(await kids({ phone }), ['周小科']);
+    });
+
+    await t('Q8 核對錯 5 次後：竹科仍可用全新手機註冊；既有家庭與預建家長照樣擋', async () => {
+      const f = await family('r', { students: [{ name: '陳小安' }] });
+      const asUid = uid();
+      for (let i = 0; i < 5; i += 1) assert.equal((await claim(f, `完全不同${i}號`, {}, asUid)).status, 409);
+      const known = await quick(f.phone, [{ name: '陳小安', id_number: 'F100000471' }], { asUid });
+      assert.deepEqual([known.status, known.body.code], [429, 'CLAIM_COOLDOWN']);
+      const pre = `0994${suffix}`;
+      const id = await prebuiltParent(pre, { name: '周小科' });
+      const prebuiltTry = await quick(pre, [{ name: '周小科', id_number: 'F100000471' }], { asUid });
+      assert.deepEqual([prebuiltTry.status, prebuiltTry.body.code], [429, 'CLAIM_COOLDOWN']);
+      assert.equal(await boundUid(id), null);
+      const phone = `0995${suffix}`;
+      const fresh = await quick(phone, [{ name: '林新新', id_number: 'F100000471' }], { asUid });
+      assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
+      assert.deepEqual(await kids({ phone }), ['林新新']);
+    });
+
     console.log(`\n${passed} 個測試全數通過`);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));

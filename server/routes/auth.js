@@ -46,7 +46,7 @@ const { createParentIdentityBackofficeTask } = require('../services/parentIdenti
 const { formatPlainDate } = require('../utils/dateTime');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { startLegacyExpiryCountdown } = require('../services/legacyExpiryCountdown');
-const { findByLegacyCode } = require('../services/legacyStudentCode');
+const { findByLegacyCode, findUnlinkedStudent } = require('../services/legacyStudentCode');
 const { hit } = require('../middlewares/rateLimit');
 
 const router = express.Router();
@@ -298,6 +298,9 @@ async function _completeLocalZ03Claim(req, res, {
   const studentName = String(claim.student_name || claim.name || '').trim();
   const claimPhone = normalizePhone(claim.phone || phone);
   const canonicalPhone = normalizePhone(phone);
+  // 只補登記資料空白的 Email，不覆蓋既有的（Ragic 必填，缺了之後每次同步都會失敗）。
+  const claimEmail = String(claim.parent_email || '').trim();
+  const claimProfile = EMAIL_RE.test(claimEmail) ? { name: claim.parent_name || '', email: claimEmail } : null;
   if (!studentName || !claimPhone) {
     return res.json({ status: 'need_claim_verification', phone: canonicalPhone || phone });
   }
@@ -318,7 +321,7 @@ async function _completeLocalZ03Claim(req, res, {
       claimIdNumber: claim.student_id_number,
       claimGuesses,
       extraStudents,
-      parentProfile,
+      parentProfile: parentProfile || claimProfile,
       allowStudentAppend,
       ownershipVerified,
       actor: allowStudentAppend ? 'parent-register-line' : 'parent-bind-phone',
@@ -1743,8 +1746,9 @@ router.post('/parent-register-line', async (req, res) => {
   }
 });
 
-// 註冊頁用舊學員編號帶入學員姓名。編號是連號、猜得到，所以要先驗 LINE，
-// 並限制同一個 LINE 帳號 30 分鐘 10 次（查到也算）；手機只回遮罩。
+// 註冊頁用編號帶入學員姓名：舊系統編號（連號、猜得到，手機只回遮罩），
+// 或「手機＋學員編號」同屬一戶還沒綁 LINE 的家庭（linkable，點選姓名就走 parent-bind-phone 認領）。
+// 要先驗 LINE，並限制同一個 LINE 帳號 30 分鐘 10 次（查到也算）。
 const _legacyCodeLookups = new Map();
 router.post('/legacy-student-code', async (req, res) => {
   try {
@@ -1753,8 +1757,9 @@ router.post('/legacy-student-code', async (req, res) => {
     if (hit(_legacyCodeLookups, lineUid, { windowMs: 30 * 60 * 1000, max: 10, label: 'legacy-student-code' })) {
       return res.status(429).json({ error: '查詢次數過多，請 30 分鐘後再試', code: 'RATE_LIMITED' });
     }
-    const found = await findByLegacyCode({ code: req.body?.code, venueId: String(req.body?.venue_id || '') });
-    if (!found) return res.status(404).json({ error: '查不到這個舊學員編號', code: 'LEGACY_CODE_NOT_FOUND' });
+    const lookup = { code: req.body?.code, venueId: String(req.body?.venue_id || ''), phone: req.body?.phone };
+    const found = await findByLegacyCode(lookup) || await findUnlinkedStudent(lookup);
+    if (!found) return res.status(404).json({ error: '查不到這個學員編號', code: 'LEGACY_CODE_NOT_FOUND' });
     return res.json(found);
   } catch (err) {
     console.error('[auth/legacy-student-code]', err.message);

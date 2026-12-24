@@ -13,7 +13,7 @@ import { referralsApi } from '../api/referrals';
 import { coachesApi } from '../api/coaches';
 import { venuesApi } from '../api/venues';
 import { areaVenues, readArea } from '../utils/areaEntry.mjs';
-import { LEGACY_CODE_VENUES, isCompleteLegacyCode, mergeLegacyStudents, normalizeLegacyCode, phoneDiffersFromHint } from '../utils/legacyCode.mjs';
+import { QUICK_VENUE_NAMES, isBlankStudent, isQuickVenue } from '../utils/legacyCode.mjs';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { takeAfterAuth } from '../utils/afterAuth';
@@ -24,6 +24,12 @@ import { referralVenue } from '../utils/referralVenue.mjs';
 import { USE_MOCK } from '../api/client';
 import ReportIssueButton from '../components/ReportIssueButton';
 import ConfirmModal from '../components/ConfirmModal';
+import QuickRegisterSteps from '../components/register/QuickRegisterSteps';
+import { counterRowsFor, needsCounter } from '../components/register/CounterHelp';
+import {
+  Field, IconField, StepDot, fieldCls,
+  IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconInfo, IconMail, IconPhone, IconPlus, IconShield, IconTrash, IconUser,
+} from '../components/register/RegisterFields';
 
 // PENDING_COUPON_KEY（daos.pendingCoupon）已隨推薦折扣停用移除（2026-07 全站優惠清除）。
 const IS_PROD = import.meta.env.PROD;
@@ -146,6 +152,8 @@ export default function RegisterPage() {
   const [errMsg, setErrMsg] = useState('');
   // 手機已存在於 Ragic（非本人 LINE）→ 顯示專屬引導彈窗，而非泛用錯誤卡片
   const [phoneConflict, setPhoneConflict] = useState(false);
+  // 竹科：手機或 LINE 登記過、要櫃台確認 → 顯示在學生那一步下方的資料
+  const [counterRows, setCounterRows] = useState(null);
   const [step, setStep] = useState(1);
   const [showOptional, setShowOptional] = useState(false);
   const [missingFields, setMissingFields] = useState([]);
@@ -221,7 +229,7 @@ export default function RegisterPage() {
 
   const { register, handleSubmit, control, setValue, getValues, watch, getFieldState, trigger, formState: { errors, isSubmitting } } = useForm({
     defaultValues: {
-      name: '', phone: prefilledPhone, gender: '生理女', email: '', primary_venue_id: '',
+      name: '', phone: prefilledPhone, gender: isQuickVenue(readArea()) ? '' : '生理女', email: '', primary_venue_id: '',
       home_phone: '', line_id: '', home_address: '',
       students: [BLANK_STUDENT],
     },
@@ -230,56 +238,26 @@ export default function RegisterPage() {
   // 地區專用網址：等選項出現後先帶入那個場館，家長不用自己挑。
   useEffect(() => {
     const area = readArea();
-    if (venues.some((v) => v.id === area) && !getValues('primary_venue_id')) setValue('primary_venue_id', area);
+    // 竹科不等場館清單：清單載不到也要能註冊。
+    if ((isQuickVenue(area) || venues.some((v) => v.id === area)) && !getValues('primary_venue_id')) setValue('primary_venue_id', area);
   }, [venues, getValues, setValue]);
 
   const { fields, append, remove, replace } = useFieldArray({ control, name: 'students' });
 
-  // 舊學員編號（竹科）：櫃台把編號貼給家長，填了就帶入學員姓名，並提示要用哪支手機註冊。
   const venueId = watch('primary_venue_id');
-  const phoneInput = watch('phone');
-  const [legacyCode, setLegacyCode] = useState('');
-  const [legacy, setLegacy] = useState({ state: 'idle' });
-  const legacyRequest = useRef(0);
-  const legacyFilled = useRef([]); // 上一個編號帶入的姓名
-  const showLegacyCode = LEGACY_CODE_VENUES.includes(venueId);
-  const phoneHint = showLegacyCode && legacy.state === 'found' ? legacy.phoneHint : '';
+  const quick = isQuickVenue(venueId || readArea());
+  // 登入頁查到這支手機登記過才會帶 known；改填別支手機就不算
+  const knownPhone = params.get('known') === '1' && watch('phone') === prefilledPhone;
 
-  async function lookupLegacyCode(code) {
-    const request = ++legacyRequest.current;
-    const settle = (next) => { if (request === legacyRequest.current) setLegacy(next); };
-    const idToken = tryGetLineIdToken();
-    if (!idToken && !USE_MOCK) {
-      settle({ state: 'error', message: '請從 LINE 開啟這一頁，才能帶入舊資料。' });
-      return;
+  // 在學生那一步改選別館：別館用完整表單，從家長資料開始確認
+  const wasQuick = useRef(quick);
+  useEffect(() => {
+    if (wasQuick.current && !quick && step === 2) {
+      setStep(1);
+      toast.info('這個館別需要多填一些資料，請從家長資料開始確認');
     }
-    setLegacy({ state: 'loading' });
-    try {
-      const found = await authApi.legacyStudentCode({ idToken, venueId, code });
-      if (request !== legacyRequest.current) return;
-      replace(mergeLegacyStudents(getValues('students'), found.student_names, BLANK_STUDENT, legacyFilled.current));
-      legacyFilled.current = found.student_names;
-      setLegacy({ state: 'found', names: found.student_names, phoneHint: found.phone_hint });
-    } catch (err) {
-      const status = err?.response?.status;
-      settle({
-        state: 'error',
-        message: status === 404 ? '查不到這個編號。請確認有沒有打錯，或直接填寫下方資料、再洽櫃台。'
-          : status === 429 ? '查詢次數過多，請 30 分鐘後再試，或直接填寫下方資料。'
-            : status === 401 ? 'LINE 驗證已逾時，請重新由 LINE 開啟這一頁。'
-              : '暫時查不到舊資料，請稍後再試，或直接填寫下方資料。',
-      });
-    }
-  }
-
-  function onLegacyCodeChange(e) {
-    const code = normalizeLegacyCode(e.target.value);
-    if (code === legacyCode) return;
-    setLegacyCode(code);
-    legacyRequest.current += 1; // 還沒回來的上一次查詢作廢
-    setLegacy({ state: 'idle' });
-    if (isCompleteLegacyCode(code)) lookupLegacyCode(code);
-  }
+    wasQuick.current = quick;
+  }, [quick, step, toast]);
 
   function missingFieldList(validationErrors) {
     const list = [];
@@ -302,6 +280,7 @@ export default function RegisterPage() {
   }
 
   function handleInvalid(validationErrors) {
+    if (quick) return; // 欄位很少，錯誤直接顯示在欄位下方
     const list = missingFieldList(validationErrors);
     setMissingFields(list);
   }
@@ -322,19 +301,54 @@ export default function RegisterPage() {
   }, []);
 
   async function goToStep2() {
-    const ok = await trigger(STEP1_FIELDS);
+    const ok = await trigger(quick ? ['name', 'phone', 'email', 'gender'] : STEP1_FIELDS);
     if (ok) {
       setStep(2);
       return;
     }
+    if (quick) return;
     const stepErrors = Object.fromEntries(STEP1_FIELDS.map((path) => [path, getFieldState(path).error]));
     setMissingFields(missingFieldList(stepErrors));
   }
   function goToStep1() { setStep(1); }
 
+  // 手機＋學員編號已確認同一戶：點選姓名就認領那一戶並登入（後端會再核對一次）。
+  async function linkStudent({ name, idNumber }) {
+    setCounterRows(null);
+    const phone = getValues('phone').trim();
+    try {
+      const r = await authApi.parentBindPhone({
+        idToken: tryGetLineIdToken(), phone,
+        claim: { student_name: name, phone, parent_name: getValues('name').trim(), parent_email: getValues('email').trim(), student_id_number: idNumber },
+      });
+      if (r?.status === 'bound_and_logged_in' && r.parent) {
+        setParent({ ...r.parent, token: r.token || r.parent.token || null });
+        toast.success('已連結之前的資料，歡迎回來');
+        finishRegistration();
+        return;
+      }
+      toast.info('已帶入孩子的資料，請把其餘欄位填好再送出');
+    } catch (err) {
+      if (needsCounter(err)) {
+        setCounterRows(counterRowsFor(err, { name: getValues('name'), phone, students: name }));
+        return;
+      }
+      toast.error('連結沒有成功，請再點一次姓名，或把資料填好直接註冊');
+    }
+  }
+
+  // 連點兩下時按鈕還來不及變灰，用 ref 擋第二次送出
+  const sending = useRef(false);
+  async function submitOnce(data) {
+    if (sending.current) return;
+    sending.current = true;
+    try { await onSubmit(data); } finally { sending.current = false; }
+  }
+
   async function onSubmit(data) {
     setFailed(false);
     setPhoneConflict(false);
+    setCounterRows(null);
     setErrCode('');
     setErrMsg('');
     const cleanParent = {
@@ -342,17 +356,17 @@ export default function RegisterPage() {
       phone: data.phone.trim(),
       gender: data.gender,
       email: data.email,
-      primary_venue_id: data.primary_venue_id || null,
+      primary_venue_id: data.primary_venue_id || (quick ? readArea() : null),
       home_phone: data.home_phone || null,
       line_id: data.line_id || null,
       home_address: data.home_address || null,
     };
-    const cleanStudents = (Array.isArray(data.students) ? data.students : []).map((s) => ({
+    const cleanStudents = (Array.isArray(data.students) ? data.students : []).filter((s) => !quick || !isBlankStudent(s)).map((s) => ({
       name: (s.name || '').trim(),
       id_number: s.id_number || '',
       birth_date: s.birth_date || '',
       gender: s.gender || '',
-      blood_type: s.blood_type || '',
+      blood_type: s.blood_type || (quick ? '不清楚' : ''), // 竹科不問血型
     }));
 
     try {
@@ -390,7 +404,7 @@ export default function RegisterPage() {
         if (r?.status === 'registered_and_logged_in' && r.parent) {
           const merged = { ...r.parent, token: r.token || r.parent.token || null };
           setParent(merged);
-          if (r.sync_pending || r.sync_state === 'SYNC_PENDING' || r.sync_state === 'DATA_RECONCILIATION_PENDING') {
+          if (!quick && (r.sync_pending || r.sync_state === 'SYNC_PENDING' || r.sync_state === 'DATA_RECONCILIATION_PENDING')) {
             toast.info(r.sync_state === 'DATA_RECONCILIATION_PENDING'
               ? '登入完成，歷史資料整理中，請勿重複註冊'
               : '登入完成，Ragic 資料正在背景同步');
@@ -472,6 +486,12 @@ export default function RegisterPage() {
         setFailed(false);
         return;
       }
+      if (quick && needsCounter(err)) {
+        setCounterRows(counterRowsFor(err, {
+          name: cleanParent.name, phone: cleanParent.phone, students: cleanStudents.map((s) => s.name).join('、'),
+        }));
+        return;
+      }
       const code = publicErrorCode(err?.response?.data?.code || err?.code || '');
       // 手機已存在於系統（Ragic）：這不是「使用者填錯」，是身分核對議題 → 專屬引導彈窗，
       // 不提供自助認領表單；請使用者透過本館 LINE 官方帳號請客服協助核對身分（見彈窗文案）。
@@ -495,15 +515,18 @@ export default function RegisterPage() {
         <div className="pointer-events-none absolute -left-8 -top-8 h-32 w-32 rounded-full bg-brand-teal/20 blur-2xl" />
         <div className="relative z-10 flex items-center gap-2.5">
           <img src={logoMark} alt="夢想體育學院 DAOS" className="h-9 w-9 rounded-xl shadow-md" />
-          <h1 className="text-lg font-black tracking-wide">建立家長與學員帳號</h1>
+          <div>
+            <h1 className="text-lg font-black tracking-wide">{quick ? '家教課程註冊' : '建立家長與學員帳號'}</h1>
+            {quick && <p className="text-sm text-white/80">{QUICK_VENUE_NAMES[venueId || readArea()]}</p>}
+          </div>
         </div>
       </div>
 
       {/* ── 步驟指示器 ── */}
       <div className="flex shrink-0 items-center justify-between border-b border-gray-100 bg-white px-6 py-3.5">
-        <StepDot n={1} label="家長資料" active={step === 1} done={step > 1} />
+        <StepDot n={1} label={quick ? '註冊人' : '家長資料'} active={step === 1} done={step > 1} />
         <div className={`mx-3 h-0.5 flex-1 rounded transition-colors ${step > 1 ? 'bg-brand-primary' : 'bg-gray-200'}`} />
-        <StepDot n={2} label="學員資料" active={step === 2} done={false} />
+        <StepDot n={2} label={quick ? '學生' : '學員資料'} active={step === 2} done={false} />
       </div>
 
       <div className="mx-auto w-full max-w-[420px] flex-1 px-5 py-5">
@@ -526,9 +549,17 @@ export default function RegisterPage() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit(onSubmit, handleInvalid)} noValidate>
+        <form onSubmit={handleSubmit(submitOnce, handleInvalid)} noValidate>
+          {quick && (
+            <QuickRegisterSteps step={step} form={{ register, control, getValues, watch, errors }}
+              students={{ fields, append, remove, replace }} blankStudent={BLANK_STUDENT}
+              venueId={venueId || readArea()} venueOptions={areaVenues(venues)}
+              isSubmitting={isSubmitting} onNext={goToStep2} onBack={goToStep1}
+              knownPhone={knownPhone} counterRows={counterRows} onLink={linkStudent} />
+          )}
+
           {/* ========== STEP 1：家長資料 ========== */}
-          {step === 1 && (
+          {!quick && step === 1 && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-1.5 text-sm font-bold text-brand-primary">
@@ -537,25 +568,6 @@ export default function RegisterPage() {
                 <span className="text-[10px] font-medium text-brand-error">＊ 為必填欄位</span>
               </div>
 
-              {showLegacyCode && (
-                <div>
-                  <Field label="舊學員編號" optional hint="舊生請填櫃台提供的編號，會自動帶入學員姓名">
-                    <input type="text" placeholder="例如 S0000" autoComplete="off" autoCapitalize="characters"
-                      value={legacyCode} onChange={onLegacyCodeChange} className={fieldCls(legacy.state === 'error')} />
-                  </Field>
-                  <div aria-live="polite" className="text-xs leading-5">
-                    {legacy.state === 'loading' && <p className="mt-1.5 text-gray-500">查詢中…</p>}
-                    {legacy.state === 'error' && <p className="mt-1.5 text-brand-error">{legacy.message}</p>}
-                    {legacy.state === 'found' && (
-                      <p className="mt-2 rounded-xl border border-brand-green/40 bg-green-50 px-3 py-2 text-gray-700">
-                        已帶入學員：<b>{legacy.names.join('、')}</b>。
-                        {legacy.names.length > 1 && '不是您孩子的學員，請在下一步移除。'}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
               <IconField label="家長姓名" required icon={<IconUser />} error={errors.name?.message}>
                 <input type="text" placeholder="請輸入真實姓名"
                   {...register('name', { required: '請填寫家長姓名' })}
@@ -563,18 +575,13 @@ export default function RegisterPage() {
               </IconField>
 
               <IconField label="手機號碼" required icon={<IconPhone />} error={errors.phone?.message}
-                hint={phoneHint ? `請填舊系統登記的手機：${phoneHint}` : '舊生請填寫原登記手機，以便自動核對身分'}>
+                hint="舊生請填寫原登記手機，以便自動核對身分">
                 <input type="tel" inputMode="numeric" placeholder="09xxxxxxxx"
                   {...register('phone', {
                     required: '請填寫手機',
                     validate: (v) => isValidTWPhone(v) || '手機格式錯誤',
                   })} className={fieldCls(!!errors.phone, true)} />
               </IconField>
-              {phoneDiffersFromHint(phoneInput, phoneHint) && (
-                <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
-                  和舊系統登記的手機（{phoneHint}）不同，舊課程不會自動轉入。換過號碼的話，請先告訴櫃台。
-                </p>
-              )}
 
               {/* Email 於 2026-08-03 改為必填：Ragic Z01「(報)Email」是必填欄，
                   本地留空的家長一律寫不回 Ragic（RAGIC_VALIDATION_ERROR INVALID 202），
@@ -637,7 +644,7 @@ export default function RegisterPage() {
           )}
 
           {/* ========== STEP 2：學員資料 ========== */}
-          {step === 2 && (
+          {!quick && step === 2 && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="flex items-center gap-1.5 text-sm font-bold text-brand-primary">
@@ -820,81 +827,3 @@ export default function RegisterPage() {
     </div>
   );
 }
-
-const inputCls = 'w-full rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-brand-teal focus:ring-4 focus:ring-brand-teal/10';
-const inputWithIconCls = 'w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-9 pr-3.5 text-sm outline-none transition focus:border-brand-teal focus:ring-4 focus:ring-brand-teal/10';
-const errInputCls = 'border-brand-error bg-brand-error-soft focus:border-brand-error focus:ring-brand-error/10';
-function fieldCls(hasErr, withIcon) {
-  return `${withIcon ? inputWithIconCls : inputCls} ${hasErr ? errInputCls : ''}`;
-}
-
-function StepDot({ n, label, active, done }) {
-  return (
-    <div className="flex items-center gap-2">
-      <div className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold transition-colors ${
-        active || done ? 'bg-brand-primary text-white shadow-md shadow-brand-primary/20' : 'bg-gray-200 text-gray-500'
-      }`}>
-        {n}
-      </div>
-      <span className={`text-xs transition-colors ${active ? 'font-bold text-gray-800' : 'font-medium text-gray-400'}`}>
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function Field({ label, error, required, optional, hint, children }) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 flex items-baseline gap-1 text-xs font-bold text-gray-600">
-        {label}
-        {required && <span className="text-brand-error">＊</span>}
-        {optional && <span className="font-normal text-gray-300">（選填）</span>}
-      </span>
-      {children}
-      {hint && !error && <span className="mt-1 block text-[11px] leading-4 text-gray-400">{hint}</span>}
-      {error && <span className="mt-1 block text-[11px] font-medium text-brand-error">{error}</span>}
-    </label>
-  );
-}
-
-// 帶左側圖示的欄位（家長資料主要三欄：姓名／手機／Email）
-function IconField({ label, error, required, hint, icon, children }) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 flex items-baseline gap-1 text-xs font-bold text-gray-600">
-        {label}
-        {required && <span className="text-brand-error">＊</span>}
-      </span>
-      <div className="relative">
-        <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
-          {icon}
-        </span>
-        {children}
-      </div>
-      {hint && !error && <span className="mt-1 block text-[11px] leading-4 text-gray-400">{hint}</span>}
-      {error && <span className="mt-1 block text-[11px] font-medium text-brand-error">{error}</span>}
-    </label>
-  );
-}
-
-// ── 內嵌 SVG 圖示（Feather 風格 stroke，免外部圖示庫依賴）──────────────────
-function IconBase({ d, className = 'h-4 w-4', extra }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      {Array.isArray(d) ? d.map((p, i) => <path key={i} d={p} />) : <path d={d} />}
-      {extra}
-    </svg>
-  );
-}
-function IconUser(props) { return <IconBase {...props} d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" extra={<circle cx="12" cy="7" r="4" />} />; }
-function IconPhone(props) { return <IconBase {...props} d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.362 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.338 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />; }
-function IconMail(props) { return <IconBase {...props} d={['M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z', 'm22 6-10 7L2 6']} />; }
-function IconChevronDown(props) { return <IconBase {...props} d="m6 9 6 6 6-6" />; }
-function IconChevronLeft(props) { return <IconBase {...props} d="m15 18-6-6 6-6" />; }
-function IconArrowRight(props) { return <IconBase {...props} d={['M5 12h14', 'm12 5 7 7-7 7']} />; }
-function IconPlus(props) { return <IconBase {...props} d="M12 5v14M5 12h14" />; }
-function IconTrash(props) { return <IconBase {...props} d={['M3 6h18', 'M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2']} />; }
-function IconCheck(props) { return <IconBase {...props} d="M20 6 9 17l-5-5" />; }
-function IconShield(props) { return <IconBase {...props} d={['M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z', 'm9 12 2 2 4-4']} />; }
-function IconInfo(props) { return <IconBase {...props} d={['M12 16v-4', 'M12 8h.01']} extra={<circle cx="12" cy="12" r="10" />} />; }

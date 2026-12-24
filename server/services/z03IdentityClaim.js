@@ -19,6 +19,7 @@ const { matchStudent } = require('./claimStudentMatcher');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { studentIdNumberSql } = require('../utils/studentIdNumberSql');
 const claimAttempts = require('./claimAttempts');
+const { QUICK_REGISTER_VENUES } = require('./legacyStudentCode');
 
 const CLAIM_MISMATCH_MESSAGE = '學員資料與登記資料不符：請確認學員姓名，或填寫學員證號後再試；仍無法通過請洽櫃台協助。';
 const CLAIM_COOLDOWN_MESSAGE = `學員資料核對錯誤次數過多，請 ${claimAttempts.COOLDOWN_MINUTES} 分鐘後再試，或洽櫃台協助。`;
@@ -368,7 +369,8 @@ async function registerNewParentLocalFirst({
       return { parent: replay, replayed: true, sync_state: replay.state, correlation_id: replay.correlation_id };
     }
     // 從舊系統那一戶轉來的新戶也是核對過名字的，和 Z03 認領一樣按名字數算到上限，免得兩種回應透露哪個名字差一字。
-    if (attempt.coolingDown
+    // 竹科（Owner 2026-12-24）：之前核對錯太多次也能用全新手機註冊；手機已有預建家長時，下面的名字數上限照樣擋。
+    if ((attempt.coolingDown && !QUICK_REGISTER_VENUES.includes(parentInput.primary_venue_id))
         || (similarOnFile.length && attempt.priorGuesses + cleanStudents.length > claimAttempts.FAILURE_LIMIT)) {
       attemptResult = { outcome: 'COOLDOWN' };
       throw _cooldownError();
