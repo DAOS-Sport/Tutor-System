@@ -103,7 +103,7 @@ let coachB; // 舊系統某一堂的教練，新系統有同名的人
 let parentId; // 已綁 LINE 的測試家長（電話 BOUND_PHONE）
 const BOUND_PHONE = '0912000999';
 const UNBOUND_PHONE = '0912000998';
-async function newCheckout({ paymentMethod = '舊系統轉移', coach = COACH, periods = 1, phone = BOUND_PHONE } = {}) {
+async function newCheckout({ paymentMethod = '舊系統轉移', coach = COACH, periods = 1, phone = BOUND_PHONE, venue = venueId } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -117,7 +117,7 @@ async function newCheckout({ paymentMethod = '舊系統轉移', coach = COACH, p
            original_price, final_price, status, submitted_at, total_sessions, used_sessions, period_count, period_number,
            checkout_id, payment_method, order_kind)
          VALUES ($1, '測試家長', $8, ARRAY['測試學員'], $2, $9, $3, 1, 0, 0, 'pending_payment', NOW(), 6, 0, $4, $5, $6, $7, 'standard')`,
-        [id, `${coach}(50%)`, venueId, periods, i, co.checkoutId, paymentMethod, phone, coachA.id]);
+        [id, `${coach}(50%)`, venue, periods, i, co.checkoutId, paymentMethod, phone, coachA.id]);
     }
     await client.query('COMMIT');
     return { checkoutId: co.checkoutId, ids };
@@ -428,6 +428,61 @@ console.log('yazheng_legacy_db_test');
       assert.equal((await pool.query(`SELECT status FROM admin_enrollments WHERE id = $1`, [c.ids[0]])).rows[0].status, 'pending_payment');
     });
 
+    // 竹科（E）整批匯入、沒有舊發票：櫃台直接點選，或只打券號
+    const E_SEQS = ['8000990121', '8000990122', '8000990123', '8000990124', '8000990125'];
+    await check('YZM-10 竹科：列出同手機／同學員／同教練的包，最像的在前；別人的、沒剩的、紅燈的不列', async () => {
+      for (const [seq, coach, names, rem, phone] of [
+        [E_SEQS[0], COACH, ['寅同學'], 4, '0912000001'],
+        [E_SEQS[1], '測試教練乙', ['測試學員'], 5, '0912000002'],
+        [E_SEQS[2], '測試教練乙', ['卯同學'], 3, BOUND_PHONE],
+        [E_SEQS[3], '測試教練乙', ['辰同學'], 3, '0912000003'],
+        [E_SEQS[4], COACH, ['測試學員'], 0, BOUND_PHONE],
+      ]) {
+        await pool.query(
+          `INSERT INTO yz_legacy_packages (seq, coach, student_names, course_name, course_type, total_sessions, remaining_sessions, used_sessions, uses, snapshot_at)
+           VALUES ($1, $2, $3::text[], '家教1VS1', 1, 6, $4, $5, $6::jsonb, $7)`,
+          [seq, coach, names, rem, 6 - rem, JSON.stringify(usesFor(seq, 6 - rem).map(({ at, coach: c }) => ({ at, coach: c }))), SNAP]);
+        await pool.query(`INSERT INTO yz_legacy_package_meta (seq, phone, venue_id) VALUES ($1, $2, 'E')`, [seq, phone]);
+      }
+      const c = await newCheckout({ venue: 'E' });
+      const r = await get(`/${c.checkoutId}/legacy-match?candidates=1`);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.direct, true);
+      assert.deepEqual(r.body.packages.map((p) => p.seq), [E_SEQS[1], E_SEQS[2], E_SEQS[0]]);
+      assert.ok(!JSON.stringify(r.body).includes('0912000002'), '不回舊系統的手機');
+      await pool.query(`UPDATE yz_legacy_package_meta SET light = '紅' WHERE seq = $1`, [E_SEQS[0]]);
+      assert.deepEqual((await get(`/${c.checkoutId}/legacy-match?candidates=1`)).body.packages.map((p) => p.seq), [E_SEQS[1], E_SEQS[2]]);
+    });
+    await check('YZM-10 竹科：只打券號就對得到，對帳通過後帶入堂數、不再列出', async () => {
+      const c = await newCheckout({ venue: 'E' });
+      const m = await get(`/${c.checkoutId}/legacy-match?seqs=990122`);
+      assert.deepEqual([m.body.ok, m.body.selectable], [true, [E_SEQS[1]]]);
+      const r = await post(`/${c.checkoutId}/reconcile`, { legacy: { mode: 'seqs', seqs: '990122' } });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.deepEqual([r.body.legacy.seqs, r.body.legacy.total, r.body.legacy.used], [[E_SEQS[1]], 6, 1]);
+      const again = await get(`/${(await newCheckout({ venue: 'E' })).checkoutId}/legacy-match?candidates=1`);
+      assert.ok(!again.body.packages.some((p) => p.seq === E_SEQS[1]));
+    });
+    await check('YZM-10 竹科：資料待確認的包要說缺什麼，不是只說找不到', async () => {
+      await pool.query(require('node:fs').readFileSync(path.join(SERVER, 'legacy-lookup/schema.sql'), 'utf8'));
+      const venueName = (await pool.query(`SELECT name FROM venues WHERE id = 'E'`)).rows[0].name;
+      await pool.query(
+        `INSERT INTO legacy_lookup.lookup_packages (id, data, scope_branch) VALUES ('hsinchu-990129', $1::jsonb, $2)`,
+        [JSON.stringify({ id: 'hsinchu-990129', oldId: '8000990129', reason: '只有 1 位學員姓名' }), venueName]);
+      const c = await newCheckout({ venue: 'E' });
+      const m = await get(`/${c.checkoutId}/legacy-match?seqs=990129`);
+      assert.deepEqual([m.body.missing, m.body.missing_reasons], [['8000990129'], { 8000990129: '只有 1 位學員姓名' }]);
+      const r = await post(`/${c.checkoutId}/reconcile`, { legacy: { mode: 'seqs', seqs: '990129' } });
+      assert.deepEqual([r.status, r.body.code], [400, 'LEGACY_SEQ_NOT_FOUND']);
+      assert.ok(r.body.error.includes('只有 1 位學員姓名'), r.body.error);
+    });
+    await check('YZM-10 其他場館不變：不列清單，短號碼也不換算', async () => {
+      const other = (await pool.query(`SELECT id FROM venues WHERE id <> 'E' ORDER BY id LIMIT 1`)).rows[0].id;
+      const c = await newCheckout({ venue: other });
+      assert.deepEqual((await get(`/${c.checkoutId}/legacy-match?candidates=1`)).body, { direct: false, packages: [] });
+      assert.deepEqual((await get(`/${c.checkoutId}/legacy-match?seqs=990121`)).body.missing, ['990121']);
+    });
+
     await check('YZM-06 同步推送：legacy_seqs 帶出涵蓋的舊單號，yazheng_tag 為 true', async () => {
       const { orders } = await listOrders({ since: new Date(Date.now() - 3600e3).toISOString(), limit: 1000 });
       const mine = orders.filter((o) => o.legacy_seqs.includes('990104'));
@@ -446,7 +501,7 @@ console.log('yazheng_legacy_db_test');
       await pool.query(`DELETE FROM checkout_sessions WHERE checkout_id = ANY($1::uuid[])`, [mc]).catch(() => {});
       await pool.query(`DELETE FROM request_idempotency_ledger WHERE normalized_request_id LIKE $1`, [`%${T}%`]).catch(() => {});
     }
-    await pool.query(`DELETE FROM yz_legacy_links WHERE seq LIKE '9901%'`).catch(() => {});
+    await pool.query(`DELETE FROM yz_legacy_links WHERE seq LIKE '9901%' OR seq LIKE '80009901%'`).catch(() => {});
     const periods = (await pool.query(`SELECT id FROM course_periods WHERE admin_enrollment_id LIKE $1`, [like])).rows.map((r) => r.id);
     await pool.query(`DELETE FROM checkin_records WHERE course_session_id IN (SELECT id FROM course_sessions WHERE course_period_id = ANY($1::uuid[]))`, [periods]).catch(() => {});
     await pool.query(`DELETE FROM course_sessions WHERE course_period_id = ANY($1::uuid[])`, [periods]).catch(() => {});
@@ -457,7 +512,9 @@ console.log('yazheng_legacy_db_test');
     await pool.query(`DELETE FROM checkout_invoices WHERE checkout_id = ANY($1::uuid[])`, [cos]).catch(() => {});
     await pool.query(`DELETE FROM admin_enrollments WHERE id LIKE $1`, [like]).catch(() => {});
     await pool.query(`DELETE FROM checkout_sessions WHERE checkout_id = ANY($1::uuid[])`, [cos]).catch(() => {});
-    await pool.query(`DELETE FROM yz_legacy_packages WHERE seq LIKE '9901%'`).catch(() => {});
+    await pool.query(`DELETE FROM yz_legacy_package_meta WHERE seq LIKE '80009901%'`).catch(() => {});
+    await pool.query(`DELETE FROM yz_legacy_packages WHERE seq LIKE '9901%' OR seq LIKE '80009901%'`).catch(() => {});
+    await pool.query(`DELETE FROM legacy_lookup.lookup_packages WHERE id = 'hsinchu-990129'`).catch(() => {});
     if (parentId) {
       await pool.query(`DELETE FROM student_audit_logs WHERE student_id IN (SELECT id FROM students WHERE parent_id = $1)`, [parentId]).catch(() => {});
       await pool.query(`DELETE FROM students WHERE parent_id = $1`, [parentId]).catch(() => {});

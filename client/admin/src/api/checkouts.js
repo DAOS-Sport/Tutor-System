@@ -41,6 +41,10 @@ export const checkoutsApi = {
   legacyMatch: (checkoutId, { invoice, seqs } = {}) =>
     callApi(`/checkouts/${checkoutId}/legacy-match`, { params: seqs ? { seqs } : { invoice } }, () => ({ status: 'NOT_FOUND', packages: [], selectable: [], ok: false })),
 
+  // 竹科這類整批匯入的場館：列出這張付款單可轉的舊課程包；其他場館回 direct: false。
+  legacyCandidates: (checkoutId) =>
+    callApi(`/checkouts/${checkoutId}/legacy-match`, { params: { candidates: 1 } }, () => ({ direct: false, packages: [] })),
+
   // 操作者由後端從已驗證 JWT 寫入 audit，不接受前端 by 欄位。
   cancel: (checkoutId, { reason } = {}) =>
     callApi(`/checkouts/${checkoutId}/cancel`, { method: 'post', data: { reason } }, () => ({ ok: true })),

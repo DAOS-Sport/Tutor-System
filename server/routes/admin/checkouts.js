@@ -287,7 +287,7 @@ router.get('/:checkoutId/legacy-match', requireAdminAuth, AMS, async (req, res) 
   if (!/^[0-9a-f-]{36}$/i.test(req.params.checkoutId)) return res.status(404).json({ error: '找不到付款單' });
   try {
     const { rows } = await pool.query(
-      `SELECT id, coach, coach_id, venue_id, payment_method, status, parent_phone FROM admin_enrollments WHERE checkout_id = $1`,
+      `SELECT id, coach, coach_id, venue_id, payment_method, status, parent_phone, students FROM admin_enrollments WHERE checkout_id = $1`,
       [req.params.checkoutId]
     );
     if (!rows.length) return res.status(404).json({ error: '找不到付款單' });
@@ -297,6 +297,7 @@ router.get('/:checkoutId/legacy-match', requireAdminAuth, AMS, async (req, res) 
     if (yzLegacy.legacyKind(rows) !== 'legacy') {
       return res.status(400).json({ error: '這張付款單不是舊系統轉移', code: 'NOT_LEGACY_CHECKOUT' });
     }
+    if (req.query.candidates) return res.json(await yzLegacy.listCandidates(pool, rows));
     const input = req.query.seqs ? { seqs: String(req.query.seqs) } : { invoice: String(req.query.invoice || '') };
     // v1.1（YZM-08）：一併回傳會被擋的原因（一次 1 期、家長未綁 LINE），櫃台送出前就看得到。
     const blockers = await yzLegacy.reconcileBlockers(pool, rows);

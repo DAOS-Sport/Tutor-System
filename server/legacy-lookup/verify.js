@@ -2,6 +2,7 @@
 // 不使用匯入程式的解析、計數或比對程式；直接重讀來源並與資料庫逐筆核對。
 const fs = require('fs');
 const { isDeepStrictEqual } = require('util');
+const { OWN_IMPORT_SQL } = require('./scope');
 
 function invoiceEstimate(rows) {
   const groups = new Map();
@@ -72,10 +73,10 @@ function loadExpected(bytes, settlementBytes) {
 }
 
 async function verify(db, source) {
-  const packages = (await db.query('SELECT id, data, scope_branch FROM legacy_lookup.lookup_packages WHERE active')).rows;
+  const packages = (await db.query(`SELECT id, data, scope_branch FROM legacy_lookup.lookup_packages WHERE active AND ${OWN_IMPORT_SQL}`)).rows;
   const records = (await db.query(`SELECT r.package_id, r.position, r.data FROM legacy_lookup.lookup_records r
-    JOIN legacy_lookup.lookup_packages p ON p.id = r.package_id WHERE p.active ORDER BY r.package_id, r.position`)).rows;
-  const checks = (await db.query(`SELECT c.* FROM legacy_lookup.lookup_checks c JOIN legacy_lookup.lookup_packages p ON p.id=c.package_id WHERE p.active`)).rows;
+    JOIN legacy_lookup.lookup_packages p ON p.id = r.package_id WHERE p.active AND p.${OWN_IMPORT_SQL} ORDER BY r.package_id, r.position`)).rows;
+  const checks = (await db.query(`SELECT c.* FROM legacy_lookup.lookup_checks c JOIN legacy_lookup.lookup_packages p ON p.id=c.package_id WHERE p.active AND p.${OWN_IMPORT_SQL}`)).rows;
   const byId = new Map(packages.map((row) => [row.id, row]));
   const byCheck = new Map(checks.map((row) => [row.package_id, row]));
   const byRecords = new Map();

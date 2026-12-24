@@ -7,10 +7,9 @@
  * 首碼 + 9 位舊單號。不在 VENUE_PREFIX 的場館不能匯入。
  */
 const { pool } = require('../models/db');
-const { builtMap, normCoach } = require('./yazhengLegacy');
+const { builtMap, normCoach, VENUE_PREFIX, seqFor } = require('./yazhengLegacy');
 const { Hold, loadReference, activeCoaches, validatePackage, runAutoTransfer, enabled: transferEnabled } = require('./yazhengAutoTransfer');
 
-const VENUE_PREFIX = { E: '8' }; // 新竹科學園區
 const MAX_BATCH = 200;
 const MAX_TRANSFER = 50;
 const MAX_SESSIONS = 1000;
@@ -33,7 +32,6 @@ const FAMILY_CODES = new Set(['PARENT_NOT_BOUND', 'PHONE_NOT_UNIQUE', 'STUDENT_N
 // 沒有代碼＝沒進候選名單，也就是手機對不到已綁 LINE 的家長。
 const waitingIssue = (code) => issue(!code || FAMILY_CODES.has(code) ? 'FAMILY_NOT_MATCHED' : code);
 
-const seqFor = (venueId, no) => VENUE_PREFIX[venueId] + String(Number(no)).padStart(9, '0');
 const noFrom = (seq) => Number(String(seq).slice(1));
 const validNo = (no) => /^\d{1,9}$/.test(String(no ?? '')) && Number(no) > 0;
 const text = (v) => (v == null ? '' : String(v)).normalize('NFKC').trim().slice(0, 100);
