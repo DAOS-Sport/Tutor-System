@@ -241,6 +241,7 @@ const UNIT = [
 // 需要真實 Postgres。多數含破壞性前置清理，只可對拋棄式測試庫執行。
 const DB = [
   'tests/admin_zone_switch_db_test.js',
+  'tests/legacy_lookup_own_import_db_test.js',
   'tests/venue_scope_routes_db_test.js',
   'tests/venue_scope_promotions_db_test.js',
   'tests/venue_scope_coach_pages_db_test.js',

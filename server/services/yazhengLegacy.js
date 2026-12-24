@@ -10,8 +10,17 @@
  * 訂單取消或退費後自動變回可建，不需要另外清理。
  */
 
+const { normalizePhone } = require('./identityNormalizer');
+
 const LEGACY_PAYMENT_METHOD = '舊系統轉移';
 const VOID_STATUSES = ['cancelled', 'refunded'];
+
+/**
+ * 舊課程包整批匯入的場館：舊單號＝首碼＋9 位券號（seq 全系統共用一個號碼空間，每館一個號段）。
+ * 這些包沒有舊發票，對帳直接列出可轉的包讓櫃台點選，也可以只打券號。
+ */
+const VENUE_PREFIX = { E: '8' }; // 新竹科學園區
+const seqFor = (venueId, no) => VENUE_PREFIX[venueId] + String(Number(no)).padStart(9, '0');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS yz_legacy_packages (
@@ -66,6 +75,18 @@ const normCoach = (v) => String(v ?? '').normalize('NFKC').replace(/[(（][^)）
 const normName = (v) => String(v ?? '').normalize('NFKC').replace(/\s+/g, '');
 const parseSeqs = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[\s,，、;；]+/))
   .map((s) => String(s).trim()).filter((s) => /^\d{1,10}$/.test(s)))];
+
+/** 付款單整張屬於同一個整批匯入的場館才回場館代號，其他回 null。 */
+function importedVenue(children) {
+  const venues = [...new Set(children.map((c) => c.venue_id))];
+  return venues.length === 1 && Object.hasOwn(VENUE_PREFIX, venues[0]) ? venues[0] : null;
+}
+
+/** 櫃台打的舊單號；整批匯入的場館只打券號（不足 10 碼）時補成完整舊單號。 */
+function seqsFor(children, input) {
+  const venue = importedVenue(children);
+  return [...new Set(parseSeqs(input).map((s) => (venue && s.length < 10 ? seqFor(venue, s) : s)))];
+}
 
 /** 付款單的子訂單全部是「舊系統轉移」才算；混了別種回 'mixed'（正常不會發生：一次手動建檔＝一張付款單）。 */
 function legacyKind(children) {
@@ -137,7 +158,7 @@ async function matchLegacy(db, children, input, { lock = false, hideOtherZone = 
   const zoneArgs = hideOtherZone ? [orderVenues] : [];
   let rows;
   if (seqMode) {
-    const seqs = parseSeqs(input.seqs);
+    const seqs = seqsFor(children, input.seqs);
     rows = (await db.query(
       `SELECT * FROM yz_legacy_packages WHERE seq = ANY($1::text[])${zoneSql} ORDER BY seq${lock ? ' FOR UPDATE' : ''}`,
       [seqs, ...zoneArgs])).rows;
@@ -148,6 +169,7 @@ async function matchLegacy(db, children, input, { lock = false, hideOtherZone = 
     const selectable = packages.filter((p) => !p.built).map((p) => p.seq);
     return {
       status: 'SEQS', mode: 'seqs', packages, missing, selectable,
+      missing_reasons: await lookupReasons(db, missing, importedVenue(children)),
       ok: missing.length === 0 && selectable.length === seqs.length,
       remaining_total: packages.filter((p) => !p.built).reduce((s, p) => s + (p.remaining_sessions || 0), 0),
     };
@@ -185,6 +207,43 @@ async function matchLegacy(db, children, input, { lock = false, hideOtherZone = 
   return { status: 'CHOOSE', mode: 'invoice', packages, options, selectable: open.map((p) => p.seq), ok: false, remaining_total: remaining };
 }
 
+/** 反查頁有、對帳清單沒有的舊單號：回反查頁記的原因，櫃台才知道缺什麼。 */
+async function lookupReasons(db, seqs, venueId) {
+  if (!venueId || !seqs.length) return {};
+  // 反查表要匯入過才有；先查存在，對帳交易裡不能讓查詢出錯。
+  if (!(await db.query(`SELECT to_regclass('legacy_lookup.lookup_packages') AS t`)).rows[0].t) return {};
+  const { rows } = await db.query(
+    `SELECT p.data->>'oldId' AS seq, p.data->>'reason' AS reason
+       FROM legacy_lookup.lookup_packages p JOIN venues v ON v.name = p.scope_branch
+      WHERE p.active AND v.id = $2 AND p.data->>'oldId' = ANY($1::text[])`, [seqs, venueId]);
+  return Object.fromEntries(rows.map((r) => [r.seq, r.reason || '資料待確認']));
+}
+
+/**
+ * 整批匯入的場館：這張付款單可能要轉的舊課程包（還有剩、還沒建過、沒標紅燈，且同手機、同學員或同教練）。
+ * 最像的排前面。其他場館回 { direct: false }，照舊用舊發票比對。
+ */
+async function listCandidates(db, children) {
+  const venueId = importedVenue(children);
+  if (!venueId) return { direct: false, packages: [] };
+  const { rows } = await db.query(
+    `SELECT p.*, m.phone FROM yz_legacy_packages p JOIN yz_legacy_package_meta m ON m.seq = p.seq
+      WHERE m.venue_id = $1 AND COALESCE(p.remaining_sessions, 0) > 0
+        AND m.light IS DISTINCT FROM '紅' ORDER BY p.seq`, [venueId]);
+  const built = await builtMap(db, rows.map((r) => r.seq));
+  const phones = new Set(children.map((c) => normalizePhone(c.parent_phone)).filter(Boolean));
+  const students = new Set(children.flatMap((c) => c.students || []).map(normName).filter(Boolean));
+  const coaches = new Set(children.map((c) => normCoach(c.coach)).filter(Boolean));
+  const packages = rows.filter((r) => !built.has(r.seq)).map((r) => ({
+    ...view(r, built),
+    same_phone: phones.has(normalizePhone(r.phone)),
+    same_student: (r.student_names || []).some((n) => students.has(normName(n))),
+    same_coach: coaches.has(normCoach(r.coach)),
+  })).filter((p) => p.same_phone || p.same_student || p.same_coach);
+  const score = (p) => p.same_student * 4 + p.same_phone * 2 + p.same_coach;
+  return { direct: true, packages: packages.sort((a, b) => score(b) - score(a) || a.seq.localeCompare(b.seq)) };
+}
+
 /**
  * 對帳送出時決定最終要連結的舊單號（伺服器重新比對，不相信前端）。
  * legacy：{ invoice, seqs?（CHOOSE 時點選的、或改打舊單號模式）, mode? }
@@ -192,11 +251,14 @@ async function matchLegacy(db, children, input, { lock = false, hideOtherZone = 
  */
 async function resolveForReconcile(db, children, legacy, { hideOtherZone = false } = {}) {
   const mode = legacy && legacy.mode === 'seqs' ? 'seqs' : 'invoice';
-  const picked = parseSeqs(legacy && legacy.seqs);
+  const picked = seqsFor(children, legacy && legacy.seqs);
   const match = await matchLegacy(db, children, mode === 'seqs' ? { seqs: picked } : { invoice: legacy && legacy.invoice }, { lock: true, hideOtherZone });
   if (mode === 'seqs') {
     if (!picked.length) return { error: '請輸入舊單號', code: 'LEGACY_SEQS_REQUIRED' };
-    if (match.missing.length) return { error: `快照裡找不到舊單 ${match.missing.join('、')}`, code: 'LEGACY_SEQ_NOT_FOUND' };
+    if (match.missing.length) {
+      const why = match.missing.map((s) => (match.missing_reasons[s] ? `${s}（${match.missing_reasons[s]}）` : s));
+      return { error: `快照裡找不到舊單 ${why.join('、')}`, code: 'LEGACY_SEQ_NOT_FOUND' };
+    }
     const built = match.packages.filter((p) => p.built);
     if (built.length) return { error: `舊單 ${built.map((p) => p.seq).join('、')} 已經建過`, code: 'LEGACY_ALREADY_BUILT' };
     return { seqs: picked, match };
@@ -370,6 +432,6 @@ async function applyLegacyUsage(db, { enrollment, plan, seqs, by }) {
 
 module.exports = {
   LEGACY_PAYMENT_METHOD, LEGACY_SOURCE, SCHEMA_SQL, ensureSchema, legacyKind, matchLegacy, resolveForReconcile,
-  linkForReconcile, builtMap, normInvoice, normCoach, parseSeqs,
+  linkForReconcile, builtMap, normInvoice, normCoach, parseSeqs, VENUE_PREFIX, seqFor, listCandidates,
   reconcileBlockers, planForReconcile, applyLegacyUsage,
 };

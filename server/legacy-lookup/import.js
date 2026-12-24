@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readExport, readSettlementExport, summarize, packageData } = require('./export');
-const { scopeBranch } = require('./scope');
+const { OWN_IMPORT_SQL, scopeBranch } = require('./scope');
 const { verify } = require('./verify');
 
 async function upsertCourses(db, courses, mergeExistingData) {
@@ -59,7 +59,7 @@ async function runImport(db, snapshot, { settlementOnly = false, expected = null
     await db.query("SELECT pg_advisory_xact_lock(hashtext('legacy_lookup'), 0)");
     await db.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
     if (!settlementOnly) {
-      await db.query('UPDATE legacy_lookup.lookup_packages SET active = false WHERE active');
+      await db.query(`UPDATE legacy_lookup.lookup_packages SET active = false WHERE active AND ${OWN_IMPORT_SQL}`);
     }
     await upsertCourses(db, snapshot.courses, settlementOnly);
     const totals = summarize(snapshot.courses);

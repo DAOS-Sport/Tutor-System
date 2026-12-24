@@ -315,6 +315,32 @@ function LegacyPackageLine({ p }) {
   );
 }
 
+/** 竹科這類整批匯入的場館：沒有舊發票，直接點選要轉的舊課程包。 */
+function LegacyCandidateList({ packages, order, chosen, onToggle, disabled }) {
+  if (!packages.length) {
+    return <p className="mt-2 text-xs text-gray-500">沒有找到同手機、同學員或同教練的舊課程包，可以直接在下面打券號。</p>;
+  }
+  return (
+    <div className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+      {packages.map((p) => {
+        const on = chosen.has(p.seq);
+        const notes = [!p.same_student && '學員不同', p.same_student && !p.same_phone && '手機不同', !p.same_coach && '教練不同', order?.course_type && p.course_type && Number(p.course_type) !== Number(order.course_type) && '組別不同'].filter(Boolean);
+        return (
+          <label key={p.seq} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${on ? 'border-brand-teal bg-brand-teal/5' : 'border-gray-200 bg-white'}`}>
+            <input type="checkbox" className="mt-1" checked={on} disabled={disabled} onChange={() => onToggle(p.seq)} />
+            <span className="min-w-0">
+              <b>{(p.students || []).join('、') || '—'}</b>・{p.coach || '—'}・剩 <b>{p.remaining_sessions}</b> 堂
+              {(p.same_student || p.same_phone) && <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold text-emerald-800">{p.same_student ? '學員相同' : '手機相同'}</span>}
+              {notes.length > 0 && <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-800">{notes.join('、')}</span>}
+              <span className="block text-xs text-gray-500">券號 {Number(p.seq.slice(1))}・{p.course_name || '—'}</span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 比對結果（打舊發票或舊單號時即時顯示）。picked／onToggle 只在 CHOOSE（不同學員要點選）時用到。 */
 function LegacyMatchPanel({ match, loading, picked, onToggle, newSessions }) {
   if (loading) return <p className="mt-2 text-xs text-gray-500">比對中…</p>;
@@ -342,7 +368,9 @@ function LegacyMatchPanel({ match, loading, picked, onToggle, newSessions }) {
       <ul className="space-y-1">
         {(match.packages || []).filter((p) => !p.built).map((p) => <li key={p.seq} className="text-emerald-800">✓ <LegacyPackageLine p={p} /></li>)}
         {builtLines}
-        {(match.missing || []).map((s) => <li key={`m-${s}`} className="text-red-700">✕ 快照裡找不到舊單 <b className="font-mono">{s}</b></li>)}
+        {(match.missing || []).map((s) => <li key={`m-${s}`} className="text-red-700">✕ {match.missing_reasons?.[s]
+          ? <>舊單 <b className="font-mono">{s}</b> 還不能轉：{match.missing_reasons[s]}</>
+          : <>快照裡找不到舊單 <b className="font-mono">{s}</b></>}</li>)}
       </ul>
     );
   } else if (match.status === 'MATCH') {
@@ -427,6 +455,28 @@ function InvoiceModal({ checkout, canReconcile, onCancel, onDone }) {
   // 這張付款單目前比對到、還沒建檔的第一個舊單號：給「到舊家教系統反查確認」連結用（拿不到就只有文字）。
   const legacyLookupSeq = (legacyMatch?.packages || []).find((p) => !p.built)?.seq || '';
   const [matchLoading, setMatchLoading] = useState(false);
+  // 整批匯入的場館（竹科）沒有舊發票：null＝照舊用發票比對，陣列＝直接列出可轉的包。
+  const [candidates, setCandidates] = useState(null);
+  useEffect(() => {
+    if (!isLegacy) return undefined;
+    let alive = true;
+    checkoutsApi.legacyCandidates(checkout.checkout_id).then((result) => {
+      if (!alive || !result.direct) return;
+      setCandidates(result.packages);
+      setInvoiceNumber('');
+      setLegacyMode('seqs');
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [isLegacy, checkout.checkout_id]);
+  const direct = candidates !== null;
+  const typedSeqs = seqInput.split(/[\s,，、;；]+/).filter(Boolean);
+  const candidateBySeq = new Map((candidates || []).flatMap((p) => [[p.seq, p.seq], [String(Number(p.seq.slice(1))), p.seq]]));
+  const chosenSeqs = new Set(typedSeqs.map((v) => candidateBySeq.get(v)).filter(Boolean));
+  function toggleCandidate(seq) {
+    setSeqInput((chosenSeqs.has(seq)
+      ? typedSeqs.filter((v) => candidateBySeq.get(v) !== seq)
+      : [...typedSeqs, String(Number(seq.slice(1)))]).join(', '));
+  }
   const [picked, setPicked] = useState(() => new Set());
   const newSessions = (checkout.sub_orders || []).reduce((sum, o) => sum + (Number(o.total_sessions) || 0), 0);
   useEffect(() => {
@@ -682,27 +732,28 @@ function InvoiceModal({ checkout, canReconcile, onCancel, onDone }) {
 
           <div>
             <label className="mb-1 block text-sm font-semibold text-gray-700">
-              {isLegacy ? '舊系統發票號碼' : '發票號碼'} {!(isLegacy && legacyMode === 'seqs') && <span className="text-red-500">*</span>}
+              {direct ? '選擇要轉的舊課程包' : isLegacy ? '舊系統發票號碼' : '發票號碼'} {(direct || !(isLegacy && legacyMode === 'seqs')) && <span className="text-red-500">*</span>}
             </label>
-            <input
+            {direct && <LegacyCandidateList packages={candidates} order={checkout.sub_orders?.[0]} chosen={chosenSeqs} onToggle={toggleCandidate} disabled={busy} />}
+            {!direct && <input
               type="text" maxLength={isLegacy ? 20 : 10}
               className={`w-full rounded-lg border px-3 py-2 font-mono text-sm uppercase tracking-widest focus:outline-none focus:ring-2 ${isLegacy || numOk || !invoiceNumber ? 'border-gray-300 focus:ring-brand-teal' : 'border-red-400 focus:ring-red-400'}`}
               placeholder={isLegacy ? '舊系統發票（打錯的也照打）' : 'AA00000000'}
               value={invoiceNumber}
               onChange={(e) => setInvoiceNumber(e.target.value.toUpperCase())}
-            />
+            />}
             {!isLegacy && invoiceNumber && !numOk && (
               <p className="mt-1 text-xs text-red-500">格式：2 大寫英文 + 8 數字，例如 AB12345678</p>
             )}
             {isLegacy && (
               <>
-                <button type="button" className="mt-1 text-xs text-brand-teal underline"
+                {!direct && <button type="button" className="mt-1 text-xs text-brand-teal underline"
                   onClick={() => setLegacyMode((mode) => (mode === 'seqs' ? 'invoice' : 'seqs'))}>
                   {legacyMode === 'seqs' ? '改回用舊發票比對' : '沒有發票？改打舊單號'}
-                </button>
+                </button>}
                 {legacyMode === 'seqs' && (
                   <input type="text" maxLength={200} value={seqInput} onChange={(e) => setSeqInput(e.target.value)}
-                    placeholder="舊單號，多個用逗號分開，例如 4231, 4232"
+                    placeholder={direct ? '也可以直接打券號，多個用逗號分開' : '舊單號，多個用逗號分開，例如 4231, 4232'}
                     className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-brand-teal" />
                 )}
                 <LegacyMatchPanel match={legacyMatch} loading={matchLoading} picked={picked} onToggle={togglePicked} newSessions={newSessions} />
