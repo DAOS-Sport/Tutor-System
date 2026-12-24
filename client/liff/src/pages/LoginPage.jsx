@@ -9,7 +9,7 @@ import { isValidTWPhone } from '../utils/format';
 import { takeAfterAuth, clearAfterAuth } from '../utils/afterAuth';
 import { startLineLogin } from '../utils/lineRelogin.mjs';
 import LoadingSpinner from '../components/LoadingSpinner';
-import CounterHelp, { counterRowsFor, needsCounter } from '../components/register/CounterHelp';
+import CounterHelp, { counterHintFor, counterRowsFor, needsCounter } from '../components/register/CounterHelp';
 import { readArea } from '../utils/areaEntry.mjs';
 import { QUICK_VENUE_NAMES, isQuickVenue } from '../utils/legacyCode.mjs';
 
@@ -149,6 +149,7 @@ export default function LoginPage() {
   // 竹科：登記過的手機到註冊頁用學員編號連結；要櫃台處理的直接在手機欄下方提示（Owner 2026-12-24）
   const quick = isQuickVenue(readArea());
   const [counterRows, setCounterRows] = useState(null);
+  const [counterHint, setCounterHint] = useState('');
 
   // parent flow state: 'checking'|'need_phone'|'manual'|'need_claim'
   const [parentState, setParentState] = useState(coachContext ? null : 'checking');
@@ -311,6 +312,7 @@ export default function LoginPage() {
     } catch (err) {
       if (quick && needsCounter(err)) {
         setCounterRows(counterRowsFor(err, { phone: trimmed }));
+        setCounterHint(counterHintFor(err, '請核對手機號碼，打錯了可以直接改。'));
         return;
       }
       toast.error(parentErrorMessage(err));
@@ -442,7 +444,7 @@ export default function LoginPage() {
 
           {busy && <LoadingSpinner label="比對家長資料中…" />}
 
-          {counterRows && <CounterHelp rows={counterRows} hint="請核對手機號碼，打錯了可以直接改。" />}
+          {counterRows && <CounterHelp rows={counterRows} hint={counterHint} />}
 
           {USE_MOCK && (
             <div className="pt-4 text-center text-xs leading-5 text-gray-400">

@@ -54,11 +54,11 @@ export const authApi = {
     ),
 
   // POST /api/auth/legacy-student-code { id_token, venue_id, code, phone }
-  //   → { student_names, phone_hint, linkable? }（linkable：手機和編號同一戶，可直接 parentBindPhone 認領） | 404 LEGACY_CODE_NOT_FOUND | 429 RATE_LIMITED
+  //   → { student_names, linkable? }（linkable：手機和編號同一戶，可直接 parentBindPhone 認領） | 404 LEGACY_CODE_NOT_FOUND | 429 RATE_LIMITED
   legacyStudentCode: ({ idToken, venueId, code, phone }) =>
     callApi('/auth/legacy-student-code',
       { method: 'post', data: { id_token: idToken, venue_id: venueId, code, phone }, skipAuthRedirect: true },
-      () => ({ student_names: ['示範學員'], phone_hint: '09**-***-678' })
+      () => ({ student_names: ['示範學員'] })
     ),
 
   // ── Demo 登入（手機功能測試，繞過 LINE）──────────────────────

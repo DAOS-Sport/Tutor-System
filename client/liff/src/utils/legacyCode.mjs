@@ -20,7 +20,7 @@ export const isBlankStudent = (s) => FIELDS.every((key) => !String(s?.[key] || '
 
 /**
  * 點選編號查到的學員：已在名單就取消，不在就填進去；學員編號是證號時連證號一起帶入。
- * 家長自己填的那一張（picked 以外）視為同一個孩子的小名或錯字，直接改姓名；證號不同才是另一位，另加一張。
+ * 家長自己填的那一張（picked 以外）視為同一個孩子的小名或錯字，直接改姓名；已填證號而且對不上的是另一位，另加一張。
  */
 export function toggleLegacyStudent(students, { name, idNumber = '' }, blank) {
   const list = students?.length ? students : [blank];
@@ -33,13 +33,8 @@ export function toggleLegacyStudent(students, { name, idNumber = '' }, blank) {
   }
   const sameId = (s) => !idNumber || !s.id_number || normalizeLegacyCode(s.id_number) === idNumber;
   let at = list.findIndex((s) => !normName(s.name) && sameId(s));
-  if (at < 0 && list.length === 1 && !list[0].picked && sameId(list[0])) at = 0;
+  const ownId = normalizeLegacyCode(list[0].id_number);
+  if (at < 0 && list.length === 1 && !list[0].picked && (!ownId || ownId === idNumber)) at = 0;
   const fill = (s) => ({ ...s, name, id_number: idNumber || s.id_number, picked: true });
   return at < 0 ? [...list, fill(blank)] : list.map((s, i) => (i === at ? fill(s) : s));
 }
-
-/** 家長填的手機和舊系統登記的末三碼不同時要提醒：手機不同，舊課程不會自動轉入。 */
-export const phoneDiffersFromHint = (phone, hint) => {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return Boolean(hint) && digits.length === 10 && digits.slice(-3) !== hint.slice(-3);
-};

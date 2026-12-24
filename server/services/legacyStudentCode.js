@@ -2,8 +2,8 @@
 /**
  * 註冊頁用學員編號帶入學員姓名（竹科；櫃台把編號貼給家長）。
  *
- * 舊系統編號是連號，猜得到別人的，所以手機只回遮罩：家長仍要自己填舊系統登記的手機，
- * 夜間自動轉入（yazhengAutoTransfer）也是靠「手機＋學員姓名」才會把舊課程轉進來。
+ * 舊系統編號只看編號、不比對手機（Owner 2026-12-24：爸媽、爺奶各用各的電話註冊），也不回任何手機資訊。
+ * 夜間自動轉入（yazhengAutoTransfer）仍靠「手機＋學員姓名」；用別支手機註冊的，由櫃台對帳時轉入。
  */
 const { pool } = require('../models/db');
 const { builtMap } = require('./yazhengLegacy');
@@ -17,23 +17,21 @@ const LEGACY_CODE_VENUES = ['E'];
 const QUICK_REGISTER_VENUES = LEGACY_CODE_VENUES;
 
 const normalizeCode = (value) => String(value ?? '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
-const maskPhone = (phone) => `${phone.slice(0, 2)}**-***-${phone.slice(-3)}`;
 
-/** 還沒轉進新系統、有剩餘堂數的舊課程包；查不到或對到不只一支手機都回 null（交給櫃台）。 */
+/** 還沒轉進新系統、有剩餘堂數的舊課程包的學員姓名；查不到回 null。 */
 async function findByLegacyCode({ code, venueId }, db = pool) {
   const wanted = normalizeCode(code);
   if (!wanted || !LEGACY_CODE_VENUES.includes(venueId)) return null;
   const { rows } = await db.query(
-    `SELECT p.seq, p.student_names, m.phone
+    `SELECT p.seq, p.student_names
        FROM yz_legacy_packages p JOIN yz_legacy_package_meta m ON m.seq = p.seq
       WHERE upper(p.member_code) = $1 AND m.venue_id = $2
-        AND COALESCE(p.remaining_sessions, 0) > 0 AND m.phone ~ '^09[0-9]{8}$'
+        AND COALESCE(p.remaining_sessions, 0) > 0
       ORDER BY p.seq`, [wanted, venueId]);
   const built = await builtMap(db, rows.map((r) => r.seq));
   const open = rows.filter((r) => !built.has(r.seq));
-  if (new Set(open.map((r) => r.phone)).size !== 1) return null;
   const names = [...new Set(open.flatMap((r) => r.student_names).map((n) => String(n).trim()).filter(Boolean))];
-  return names.length ? { student_names: names, phone_hint: maskPhone(open[0].phone) } : null;
+  return names.length ? { student_names: names } : null;
 }
 
 /**
@@ -59,7 +57,7 @@ async function findUnlinkedStudent({ code, venueId, phone }, db = pool) {
         AND $2 IN (${studentIdNumberSql('s.id_number')}, ${studentIdNumberSql('s.student_code')})`,
     [phoneCanonical, wanted]);
   const names = [...new Set(rows.map((r) => String(r.name || '').trim()).filter(Boolean))];
-  return names.length ? { student_names: names, phone_hint: null, linkable: true } : null;
+  return names.length ? { student_names: names, linkable: true } : null;
 }
 
 module.exports = { LEGACY_CODE_VENUES, QUICK_REGISTER_VENUES, findByLegacyCode, findUnlinkedStudent };

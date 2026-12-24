@@ -9,6 +9,14 @@ export function counterRowsFor(err, { name, phone, students }) {
     ['案件編號', data.recovery_request_id], ['驗證碼', data.recovery_token]];
 }
 
+const HINTS = {
+  CLAIM_COOLDOWN: '核對的次數太多，請 30 分鐘後再試。',
+  PHONE_ALREADY_BOUND_TO_OTHER_LINE: '這支手機已經綁定另一個 LINE 帳號，要請櫃台幫您換綁。',
+  LINE_ALREADY_BOUND_TO_OTHER_PHONE: '您的 LINE 已經用另一支手機註冊過，請改填那支手機。',
+};
+/** 改資料也不會過的情況要說原因，不能請家長一直改了再送。 */
+export const counterHintFor = (err, fallback) => HINTS[err?.response?.data?.code] || fallback;
+
 /** 竹科：系統無法自行確認身分時，在原本的畫面裡提示，填好的資料都還在，可以改完再送。 */
 export default function CounterHelp({ rows, hint }) {
   const box = useRef(null);

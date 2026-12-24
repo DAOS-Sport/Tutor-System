@@ -861,7 +861,7 @@ async function cleanup() {
       const f = await family('q', { students: [{ name: '陳小安', id: 'F100000471' }, { name: '陳小平', id: 'F100000391' }] });
       const g = await family('s', { students: [{ name: '王大明' }] });
       const hit = await lookup(f.phone, ' f100000471 ');
-      assert.deepEqual(hit, { status: 200, body: { student_names: ['陳小安'], phone_hint: null, linkable: true } });
+      assert.deepEqual(hit, { status: 200, body: { student_names: ['陳小安'], linkable: true } });
       const misses = [await lookup(g.phone, 'F100000471'), await lookup(f.phone, 'A123456789'), await lookup(f.phone, '陳小安陳小安陳小安'),
         await lookup('', 'F100000471'), await lookup(f.phone, 'F100000471', { venueId: 'B' })];
       for (const miss of misses) assert.deepEqual(miss, { status: 404, body: { error: '查不到這個學員編號', code: 'LEGACY_CODE_NOT_FOUND' } });

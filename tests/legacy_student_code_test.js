@@ -29,15 +29,10 @@ const ROOT = path.join(__dirname, '..');
   assert.deepEqual(names(pick([typed({ name: '丙生' }), typed({ name: '丁生' })], '甲生')), ['丙生', '丁生', '甲生'], '自己填了好幾位時不改別人');
   assert.equal(pick([blank], '甲生', 'A123456789')[0].id_number, 'A123456789', '學員編號就是證號，一起帶入');
   assert.deepEqual(names(pick([typed({ name: '丙生', id_number: 'B123456780' })], '甲生', 'A123456789')), ['丙生', '甲生'], '證號不同是另一個孩子');
+  assert.deepEqual(names(pick([typed({ name: '丙生', id_number: 'B123456780' })], '甲生')), ['丙生', '甲生'], '已填好證號的孩子不能被換掉姓名');
 
   assert.equal(L.isBlankStudent(blank), true);
   assert.equal(L.isBlankStudent(typed({ gender: '生理女' })), false);
-
-  const hint = '09**-***-678';
-  assert.equal(L.phoneDiffersFromHint('0900-345-678', hint), false);
-  assert.equal(L.phoneDiffersFromHint('0900345679', hint), true);
-  assert.equal(L.phoneDiffersFromHint('0900345', hint), false, '還沒打完不提醒');
-  assert.equal(L.phoneDiffersFromHint('0900345679', ''), false, '沒查到編號不提醒');
 
   const service = fs.readFileSync(path.join(ROOT, 'server/services/legacyStudentCode.js'), 'utf8');
   const serverVenues = JSON.parse(service.match(/LEGACY_CODE_VENUES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));

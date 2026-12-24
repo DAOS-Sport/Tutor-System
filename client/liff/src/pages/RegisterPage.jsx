@@ -25,7 +25,7 @@ import { USE_MOCK } from '../api/client';
 import ReportIssueButton from '../components/ReportIssueButton';
 import ConfirmModal from '../components/ConfirmModal';
 import QuickRegisterSteps from '../components/register/QuickRegisterSteps';
-import { counterRowsFor, needsCounter } from '../components/register/CounterHelp';
+import { counterHintFor, counterRowsFor, needsCounter } from '../components/register/CounterHelp';
 import {
   Field, IconField, StepDot, fieldCls,
   IconArrowRight, IconCheck, IconChevronDown, IconChevronLeft, IconInfo, IconMail, IconPhone, IconPlus, IconShield, IconTrash, IconUser,
@@ -154,6 +154,11 @@ export default function RegisterPage() {
   const [phoneConflict, setPhoneConflict] = useState(false);
   // 竹科：手機或 LINE 登記過、要櫃台確認 → 顯示在學生那一步下方的資料
   const [counterRows, setCounterRows] = useState(null);
+  const [counterHint, setCounterHint] = useState('');
+  const showCounter = (err, who) => {
+    setCounterRows(counterRowsFor(err, who));
+    setCounterHint(counterHintFor(err, '請核對孩子的姓名和證號，改好可以再送一次。'));
+  };
   const [step, setStep] = useState(1);
   const [showOptional, setShowOptional] = useState(false);
   const [missingFields, setMissingFields] = useState([]);
@@ -330,7 +335,7 @@ export default function RegisterPage() {
       toast.info('已帶入孩子的資料，請把其餘欄位填好再送出');
     } catch (err) {
       if (needsCounter(err)) {
-        setCounterRows(counterRowsFor(err, { name: getValues('name'), phone, students: name }));
+        showCounter(err, { name: getValues('name'), phone, students: name });
         return;
       }
       toast.error('連結沒有成功，請再點一次姓名，或把資料填好直接註冊');
@@ -487,9 +492,9 @@ export default function RegisterPage() {
         return;
       }
       if (quick && needsCounter(err)) {
-        setCounterRows(counterRowsFor(err, {
+        showCounter(err, {
           name: cleanParent.name, phone: cleanParent.phone, students: cleanStudents.map((s) => s.name).join('、'),
-        }));
+        });
         return;
       }
       const code = publicErrorCode(err?.response?.data?.code || err?.code || '');
@@ -555,7 +560,7 @@ export default function RegisterPage() {
               students={{ fields, append, remove, replace }} blankStudent={BLANK_STUDENT}
               venueId={venueId || readArea()} venueOptions={areaVenues(venues)}
               isSubmitting={isSubmitting} onNext={goToStep2} onBack={goToStep1}
-              knownPhone={knownPhone} counterRows={counterRows} onLink={linkStudent} />
+              knownPhone={knownPhone} counterRows={counterRows} counterHint={counterHint} onLink={linkStudent} />
           )}
 
           {/* ========== STEP 1：家長資料 ========== */}

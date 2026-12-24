@@ -1746,7 +1746,7 @@ router.post('/parent-register-line', async (req, res) => {
   }
 });
 
-// 註冊頁用編號帶入學員姓名：舊系統編號（連號、猜得到，手機只回遮罩），
+// 註冊頁用編號帶入學員姓名：舊系統編號（只看編號、不比對手機，也不回手機），
 // 或「手機＋學員編號」同屬一戶還沒綁 LINE 的家庭（linkable，點選姓名就走 parent-bind-phone 認領）。
 // 要先驗 LINE，並限制同一個 LINE 帳號 30 分鐘 10 次（查到也算）。
 const _legacyCodeLookups = new Map();

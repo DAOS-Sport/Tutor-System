@@ -7,7 +7,7 @@ import { authApi } from '../../api/auth';
 import { USE_MOCK } from '../../api/client';
 import { isValidTWPhone } from '../../utils/format';
 import {
-  QUICK_VENUE_NAMES, hasStudentName, isBlankStudent, isCompleteLegacyCode, normalizeLegacyCode, phoneDiffersFromHint, toggleLegacyStudent,
+  QUICK_VENUE_NAMES, hasStudentName, isBlankStudent, isCompleteLegacyCode, normalizeLegacyCode, toggleLegacyStudent,
 } from '../../utils/legacyCode.mjs';
 import CounterHelp from './CounterHelp';
 import {
@@ -16,7 +16,7 @@ import {
 
 const bigInput = 'min-h-[48px] !text-base';
 const GENDERS = ['生理女', '生理男', '不方便透漏'];
-const LOOKUP_DELAY_MS = 500; // 證號前 5 碼長得像舊編號，等停手再查
+const LOOKUP_DELAY_MS = 800; // 證號前 5 碼長得像舊編號，等停手再查
 const todayTaipei = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 const validId = (value) => studentIdNumber.isValidStudentIdNumber(studentIdNumber.normalizeStudentIdNumber(value));
 
@@ -30,7 +30,7 @@ function lineIdToken() {
  * knownPhone：這支手機已有登記資料。onLink：手機和編號已確認同一戶，點選姓名就連結並登入。
  */
 export default function QuickRegisterSteps({
-  step, form, students, venueId, venueOptions, blankStudent, isSubmitting, knownPhone, counterRows, onLink, onNext, onBack,
+  step, form, students, venueId, venueOptions, blankStudent, isSubmitting, knownPhone, counterRows, counterHint, onLink, onNext, onBack,
 }) {
   const { register, control, getValues, watch, errors } = form;
   const { fields, append, remove, replace } = students;
@@ -55,7 +55,7 @@ export default function QuickRegisterSteps({
     setLegacy({ state: 'loading' });
     try {
       const found = await authApi.legacyStudentCode({ idToken, venueId, code: nextCode, phone: getValues('phone') });
-      settle({ state: 'found', names: found.student_names, phoneHint: found.phone_hint, linkable: !!found.linkable });
+      settle({ state: 'found', names: found.student_names, linkable: !!found.linkable });
     } catch {
       settle({ state: 'missed' });
     }
@@ -74,9 +74,11 @@ export default function QuickRegisterSteps({
   async function pick(name) {
     const idNumber = legacy.linkable && validId(code) ? code : '';
     const before = getValues('students');
-    const adding = !hasStudentName(before, name);
-    const next = toggleLegacyStudent(before, { name, idNumber }, blankStudent);
-    replace(next);
+    // 名單上只有這位又還在這一頁，代表剛才沒連結成功：再點是重試，不是取消
+    const retry = legacy.linkable && hasStudentName(before, name) && before.filter((s) => !isBlankStudent(s)).length === 1;
+    const adding = retry || !hasStudentName(before, name);
+    const next = retry ? before : toggleLegacyStudent(before, { name, idNumber }, blankStudent);
+    if (!retry) replace(next);
     // 還填了其他孩子就留在表單，一起送出時會連結並建立
     if (!legacy.linkable || !adding || next.filter((s) => !isBlankStudent(s)).length > 1) return;
     setLinking(true);
@@ -214,7 +216,7 @@ export default function QuickRegisterSteps({
               {legacy.state === 'missed' && (
                 <p className="mt-3 rounded-xl bg-slate-50 px-3.5 py-3 text-gray-600">
                   {knownPhone
-                    ? '目前查不到這個編號。請核對一次，或直接填上面孩子的資料。'
+                    ? '用這個編號連結不到。請改填孩子登記的證號，或直接填上面孩子的資料。'
                     : '目前查不到這個編號，沒關係，把上面的學生資料填好就能註冊，之後再請櫃台協助。'}
                 </p>
               )}
@@ -238,16 +240,14 @@ export default function QuickRegisterSteps({
                   <p className="mt-2 text-xs leading-5 text-gray-600">
                     {linking ? '連結資料中…'
                       : legacy.linkable ? '點選姓名，就會連結之前的資料。'
-                        : phoneDiffersFromHint(phone, legacy.phoneHint)
-                          ? `舊資料登記的手機是 ${legacy.phoneHint}，和您填的不同。可以先註冊，舊課程再請櫃台轉入。`
-                          : '舊課程要另外轉入，註冊後不會馬上出現。'}
+                        : '舊課程要另外轉入，註冊後不會馬上出現。'}
                   </p>
                 </div>
               )}
             </div>
           </div>
         )}
-        {counterRows && <CounterHelp rows={counterRows} hint="請核對孩子的姓名和證號，改好可以再送一次。" />}
+        {counterRows && <CounterHelp rows={counterRows} hint={counterHint} />}
       </div>
 
       <button type="submit" disabled={isSubmitting || linking}
