@@ -46,6 +46,8 @@ const { createParentIdentityBackofficeTask } = require('../services/parentIdenti
 const { formatPlainDate } = require('../utils/dateTime');
 const { normalizeStudentIdNumber, isValidStudentIdNumber, STUDENT_ID_LABEL, STUDENT_ID_FORMAT_ERROR } = require('../../client/shared/studentIdNumber.cjs');
 const { startLegacyExpiryCountdown } = require('../services/legacyExpiryCountdown');
+const { findByLegacyCode } = require('../services/legacyStudentCode');
+const { hit } = require('../middlewares/rateLimit');
 
 const router = express.Router();
 
@@ -1738,6 +1740,25 @@ router.post('/parent-register-line', async (req, res) => {
   } catch (err) {
     console.error('[auth/parent-register-line]', err);
     res.status(500).json({ error: '註冊失敗', code: 'REGISTER_FAILED' });
+  }
+});
+
+// 註冊頁用舊學員編號帶入學員姓名。編號是連號、猜得到，所以要先驗 LINE，
+// 並限制同一個 LINE 帳號 30 分鐘 10 次（查到也算）；手機只回遮罩。
+const _legacyCodeLookups = new Map();
+router.post('/legacy-student-code', async (req, res) => {
+  try {
+    const lineUid = await _verifyLineUid(req, res);
+    if (!lineUid) return;
+    if (hit(_legacyCodeLookups, lineUid, { windowMs: 30 * 60 * 1000, max: 10, label: 'legacy-student-code' })) {
+      return res.status(429).json({ error: '查詢次數過多，請 30 分鐘後再試', code: 'RATE_LIMITED' });
+    }
+    const found = await findByLegacyCode({ code: req.body?.code, venueId: String(req.body?.venue_id || '') });
+    if (!found) return res.status(404).json({ error: '查不到這個舊學員編號', code: 'LEGACY_CODE_NOT_FOUND' });
+    return res.json(found);
+  } catch (err) {
+    console.error('[auth/legacy-student-code]', err.message);
+    return res.status(500).json({ error: '查詢失敗', code: 'LEGACY_CODE_FAILED' });
   }
 });
 

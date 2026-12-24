@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import DateTimePicker from '../../../shared/DateTimePicker.jsx';
 
 // 生日不可能在未來。釘 UTC+8 取「今天」，不吃瀏覽器時區。
@@ -13,6 +13,7 @@ import { referralsApi } from '../api/referrals';
 import { coachesApi } from '../api/coaches';
 import { venuesApi } from '../api/venues';
 import { areaVenues, readArea } from '../utils/areaEntry.mjs';
+import { LEGACY_CODE_VENUES, isCompleteLegacyCode, mergeLegacyStudents, normalizeLegacyCode, phoneDiffersFromHint } from '../utils/legacyCode.mjs';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { takeAfterAuth } from '../utils/afterAuth';
@@ -29,6 +30,7 @@ const IS_PROD = import.meta.env.PROD;
 const BLOOD_TYPE_OPTIONS = ['A', 'B', 'O', 'AB', '不清楚'];
 const STEP1_FIELDS = ['name', 'phone', 'email', 'primary_venue_id', 'gender'];
 const STUDENT_GENDER_OPTIONS = ['生理男', '生理女', '不方便透漏'];
+const BLANK_STUDENT = { name: '', id_number: '', birth_date: '', gender: '', blood_type: '' };
 
 function tryGetLineIdToken() {
   try {
@@ -217,11 +219,11 @@ export default function RegisterPage() {
     return () => { alive = false; };
   }, []);
 
-  const { register, handleSubmit, control, setValue, getValues, getFieldState, trigger, formState: { errors, isSubmitting } } = useForm({
+  const { register, handleSubmit, control, setValue, getValues, watch, getFieldState, trigger, formState: { errors, isSubmitting } } = useForm({
     defaultValues: {
       name: '', phone: prefilledPhone, gender: '生理女', email: '', primary_venue_id: '',
       home_phone: '', line_id: '', home_address: '',
-      students: [{ name: '', id_number: '', birth_date: '', gender: '', blood_type: '' }],
+      students: [BLANK_STUDENT],
     },
   });
 
@@ -231,7 +233,53 @@ export default function RegisterPage() {
     if (venues.some((v) => v.id === area) && !getValues('primary_venue_id')) setValue('primary_venue_id', area);
   }, [venues, getValues, setValue]);
 
-  const { fields, append, remove } = useFieldArray({ control, name: 'students' });
+  const { fields, append, remove, replace } = useFieldArray({ control, name: 'students' });
+
+  // 舊學員編號（竹科）：櫃台把編號貼給家長，填了就帶入學員姓名，並提示要用哪支手機註冊。
+  const venueId = watch('primary_venue_id');
+  const phoneInput = watch('phone');
+  const [legacyCode, setLegacyCode] = useState('');
+  const [legacy, setLegacy] = useState({ state: 'idle' });
+  const legacyRequest = useRef(0);
+  const legacyFilled = useRef([]); // 上一個編號帶入的姓名
+  const showLegacyCode = LEGACY_CODE_VENUES.includes(venueId);
+  const phoneHint = showLegacyCode && legacy.state === 'found' ? legacy.phoneHint : '';
+
+  async function lookupLegacyCode(code) {
+    const request = ++legacyRequest.current;
+    const settle = (next) => { if (request === legacyRequest.current) setLegacy(next); };
+    const idToken = tryGetLineIdToken();
+    if (!idToken && !USE_MOCK) {
+      settle({ state: 'error', message: '請從 LINE 開啟這一頁，才能帶入舊資料。' });
+      return;
+    }
+    setLegacy({ state: 'loading' });
+    try {
+      const found = await authApi.legacyStudentCode({ idToken, venueId, code });
+      if (request !== legacyRequest.current) return;
+      replace(mergeLegacyStudents(getValues('students'), found.student_names, BLANK_STUDENT, legacyFilled.current));
+      legacyFilled.current = found.student_names;
+      setLegacy({ state: 'found', names: found.student_names, phoneHint: found.phone_hint });
+    } catch (err) {
+      const status = err?.response?.status;
+      settle({
+        state: 'error',
+        message: status === 404 ? '查不到這個編號。請確認有沒有打錯，或直接填寫下方資料、再洽櫃台。'
+          : status === 429 ? '查詢次數過多，請 30 分鐘後再試，或直接填寫下方資料。'
+            : status === 401 ? 'LINE 驗證已逾時，請重新由 LINE 開啟這一頁。'
+              : '暫時查不到舊資料，請稍後再試，或直接填寫下方資料。',
+      });
+    }
+  }
+
+  function onLegacyCodeChange(e) {
+    const code = normalizeLegacyCode(e.target.value);
+    if (code === legacyCode) return;
+    setLegacyCode(code);
+    legacyRequest.current += 1; // 還沒回來的上一次查詢作廢
+    setLegacy({ state: 'idle' });
+    if (isCompleteLegacyCode(code)) lookupLegacyCode(code);
+  }
 
   function missingFieldList(validationErrors) {
     const list = [];
@@ -489,6 +537,25 @@ export default function RegisterPage() {
                 <span className="text-[10px] font-medium text-brand-error">＊ 為必填欄位</span>
               </div>
 
+              {showLegacyCode && (
+                <div>
+                  <Field label="舊學員編號" optional hint="舊生請填櫃台提供的編號，會自動帶入學員姓名">
+                    <input type="text" placeholder="例如 S0000" autoComplete="off" autoCapitalize="characters"
+                      value={legacyCode} onChange={onLegacyCodeChange} className={fieldCls(legacy.state === 'error')} />
+                  </Field>
+                  <div aria-live="polite" className="text-xs leading-5">
+                    {legacy.state === 'loading' && <p className="mt-1.5 text-gray-500">查詢中…</p>}
+                    {legacy.state === 'error' && <p className="mt-1.5 text-brand-error">{legacy.message}</p>}
+                    {legacy.state === 'found' && (
+                      <p className="mt-2 rounded-xl border border-brand-green/40 bg-green-50 px-3 py-2 text-gray-700">
+                        已帶入學員：<b>{legacy.names.join('、')}</b>。
+                        {legacy.names.length > 1 && '不是您孩子的學員，請在下一步移除。'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <IconField label="家長姓名" required icon={<IconUser />} error={errors.name?.message}>
                 <input type="text" placeholder="請輸入真實姓名"
                   {...register('name', { required: '請填寫家長姓名' })}
@@ -496,13 +563,18 @@ export default function RegisterPage() {
               </IconField>
 
               <IconField label="手機號碼" required icon={<IconPhone />} error={errors.phone?.message}
-                hint="舊生請填寫原登記手機，以便自動核對身分">
+                hint={phoneHint ? `請填舊系統登記的手機：${phoneHint}` : '舊生請填寫原登記手機，以便自動核對身分'}>
                 <input type="tel" inputMode="numeric" placeholder="09xxxxxxxx"
                   {...register('phone', {
                     required: '請填寫手機',
                     validate: (v) => isValidTWPhone(v) || '手機格式錯誤',
                   })} className={fieldCls(!!errors.phone, true)} />
               </IconField>
+              {phoneDiffersFromHint(phoneInput, phoneHint) && (
+                <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">
+                  和舊系統登記的手機（{phoneHint}）不同，舊課程不會自動轉入。換過號碼的話，請先告訴櫃台。
+                </p>
+              )}
 
               {/* Email 於 2026-08-03 改為必填：Ragic Z01「(報)Email」是必填欄，
                   本地留空的家長一律寫不回 Ragic（RAGIC_VALIDATION_ERROR INVALID 202），
@@ -572,7 +644,7 @@ export default function RegisterPage() {
                   <span className="inline-block h-4 w-1.5 rounded-full bg-brand-green" /> 學員(學生)資料
                 </h2>
                 <button type="button"
-                  onClick={() => append({ name: '', id_number: '', birth_date: '', gender: '', blood_type: '' })}
+                  onClick={() => append(BLANK_STUDENT)}
                   className="flex items-center gap-1 rounded-full bg-brand-green/10 px-3 py-1.5 text-xs font-bold text-brand-green active:bg-brand-green/20">
                   <IconPlus className="h-3 w-3" /> 新增學員
                 </button>

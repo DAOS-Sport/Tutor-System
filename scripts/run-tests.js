@@ -82,6 +82,7 @@ const UNIT = [
   'tests/venue_scope_family_cell_test.js',
   'tests/venue_scope_parent_home_ui_test.js',
   'tests/liff_area_entry_test.js',
+  'tests/legacy_student_code_test.js',
   'tests/liff_line_relogin_test.js',
   'tests/venue_scope_tour_venue_test.js',
   'tests/admin_zone_switch_ui_test.js',
@@ -321,6 +322,8 @@ const DB = [
   'tests/yazheng_legacy_db_test.js',
   // 雅正轉 YZM-09：對上的舊課自動轉入。
   'tests/yazheng_auto_transfer_db_test.js',
+  // 竹科註冊頁用舊學員編號帶入姓名（POST /api/auth/legacy-student-code）。
+  'tests/legacy_student_code_db_test.js',
   'tests/legacy_packages_api_db_test.js',
   'tests/line_bot_sync_db_test.js',
   // 報名單加項目（游泳／羽球）：遷移、手動建檔、PATCH＋稽核、上課紀錄篩選、回填腳本；自建拋棄式庫。
