@@ -87,15 +87,22 @@ async function cleanup() {
     };
     const ask = (code, venue = 'E') => post({ id_token: 'test-token', venue_id: venue, code });
 
-    await check('查得到：多包合併、姓名不重複、沒剩餘的不算、手機只回遮罩', async () => {
+    await check('查得到：多包合併、姓名不重複、沒剩餘的不算、不回手機資訊', async () => {
       assert.deepEqual(await ask(' ｚｔ００１ '),
-        { status: 200, body: { student_names: ['甲生', '乙生', '丙生'], phone_hint: '09**-***-678' } });
+        { status: 200, body: { student_names: ['甲生', '乙生', '丙生'] } });
     });
-    await check('查無、別館、已轉入、手機不只一支、手機格式不對：一律同一個 404', async () => {
-      for (const [code, venue] of [['ZT999'], ['ZT002'], ['ZT002', 'A'], ['ZT003'], ['ZT004'], ['ZT005'], ['']]) {
+    await check('查無、別館、已轉入：一律同一個 404', async () => {
+      for (const [code, venue] of [['ZT999'], ['ZT002'], ['ZT002', 'A'], ['ZT003'], ['']]) {
         const r = await ask(code, venue);
         assert.deepEqual([r.status, r.body.code], [404, 'LEGACY_CODE_NOT_FOUND'], `${code}/${venue}`);
       }
+    });
+    await check('不比對手機：填別支電話、一個編號登記兩支手機、登記的手機格式不對，都查得到姓名', async () => {
+      [, currentUid] = UIDS;
+      assert.deepEqual((await post({ id_token: 'test-token', venue_id: 'E', code: 'ZT001', phone: '0900999999' })).body.student_names, ['甲生', '乙生', '丙生']);
+      assert.deepEqual((await ask('ZT004')).body, { student_names: ['庚生'] });
+      assert.deepEqual((await ask('ZT005')).body, { student_names: ['辛生'] });
+      [currentUid] = UIDS;
     });
     await check('沒有 LINE 驗證、驗證失敗都查不到', async () => {
       assert.equal((await post({ venue_id: 'E', code: 'ZT001' })).status, 400);
@@ -105,8 +112,8 @@ async function cleanup() {
     });
     await check('同一個 LINE 帳號最多查 10 次，別人不受影響', async () => {
       const seen = [];
-      for (let i = 0; i < 4; i += 1) seen.push((await ask('ZT001')).status); // 前面已經用掉 8 次
-      assert.deepEqual(seen, [200, 200, 429, 429]);
+      for (let i = 0; i < 6; i += 1) seen.push((await ask('ZT001')).status); // 前面已經用掉 6 次
+      assert.deepEqual(seen, [200, 200, 200, 200, 429, 429]);
       [, currentUid] = UIDS;
       assert.equal((await ask('ZT001')).status, 200);
     });

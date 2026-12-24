@@ -9,6 +9,9 @@ import { isValidTWPhone } from '../utils/format';
 import { takeAfterAuth, clearAfterAuth } from '../utils/afterAuth';
 import { startLineLogin } from '../utils/lineRelogin.mjs';
 import LoadingSpinner from '../components/LoadingSpinner';
+import CounterHelp, { counterHintFor, counterRowsFor, needsCounter } from '../components/register/CounterHelp';
+import { readArea } from '../utils/areaEntry.mjs';
+import { QUICK_VENUE_NAMES, isQuickVenue } from '../utils/legacyCode.mjs';
 
 const MANUAL_LOGOUT_KEY = 'daos.manualLogout';
 import { USE_MOCK } from '../api/client';
@@ -143,6 +146,11 @@ export default function LoginPage() {
   // 不讓舊 callback / deep link 因為一般首頁導向而看似沒有反應。
   const bindIntent = new URLSearchParams(location.search).get('intent') === 'bind';
 
+  // 竹科：登記過的手機到註冊頁用學員編號連結；要櫃台處理的直接在手機欄下方提示（Owner 2026-12-24）
+  const quick = isQuickVenue(readArea());
+  const [counterRows, setCounterRows] = useState(null);
+  const [counterHint, setCounterHint] = useState('');
+
   // parent flow state: 'checking'|'need_phone'|'manual'|'need_claim'
   const [parentState, setParentState] = useState(coachContext ? null : 'checking');
   const [idToken, setIdToken] = useState(null);
@@ -265,6 +273,7 @@ export default function LoginPage() {
       return;
     }
     const trimmed = phone.trim();
+    setCounterRows(null);
     setBusy(true);
     try {
       const tk = idToken || tryGetLineIdToken();
@@ -285,11 +294,15 @@ export default function LoginPage() {
         return;
       }
       if (r?.status === 'need_registration') {
-        toast.info('查無此手機，請完成家長註冊');
+        toast.info(quick ? '第一次使用，請填資料完成註冊' : '查無此手機，請完成家長註冊');
         navigate(registerPath(r.phone || trimmed), { replace: true });
         return;
       }
       if (r?.status === 'need_claim_verification') {
+        if (quick) {
+          navigate(`${registerPath(trimmed)}&known=1`, { replace: true });
+          return;
+        }
         // 此手機已有家庭資料 → 需驗證「學員姓名 + 登記手機」才可認領綁定（資安）。
         setParentState('need_claim');
         toast.info('此手機已有家庭資料，請驗證登記資料以完成綁定');
@@ -297,6 +310,11 @@ export default function LoginPage() {
       }
       toast.error('綁定失敗，請稍後再試。');
     } catch (err) {
+      if (quick && needsCounter(err)) {
+        setCounterRows(counterRowsFor(err, { phone: trimmed }));
+        setCounterHint(counterHintFor(err, '請核對手機號碼，打錯了可以直接改。'));
+        return;
+      }
       toast.error(parentErrorMessage(err));
     } finally {
       setBusy(false);
@@ -382,6 +400,7 @@ export default function LoginPage() {
       <div className="mb-8 text-center">
         <img src={logoFull} alt="夢想體育學院 DAOS" className="mx-auto mb-3 h-12 w-auto" />
         <p className="mt-1 text-sm text-gray-500">家教課程系統</p>
+        {quick && <p className="mt-1 text-base font-bold text-brand-primary">{QUICK_VENUE_NAMES[readArea()]}</p>}
       </div>
 
       {parentState === 'checking' && (
@@ -393,7 +412,9 @@ export default function LoginPage() {
       {(parentState === 'need_phone' || parentState === 'manual') && (
         <form onSubmit={handleBindPhone} className="w-full max-w-[320px] space-y-4">
           <div className="rounded-lg border border-brand-teal/30 bg-brand-teal/5 p-3 text-xs leading-5 text-brand-primary">
-            {parentState === 'need_phone'
+            {quick
+              ? '請輸入家長的手機號碼。第一次使用會帶您註冊。'
+              : parentState === 'need_phone'
               ? 'LINE 身分已驗證，請輸入手機完成資料綁定。'
               : '請輸入手機號碼以進行登入或開始註冊。'}
           </div>
@@ -418,10 +439,12 @@ export default function LoginPage() {
             disabled={busy}
             className="w-full rounded-lg bg-brand-primary py-3 text-base font-bold text-white active:bg-brand-teal disabled:opacity-50"
           >
-            {busy ? '查詢中…' : '確認綁定 / 開始註冊'}
+            {busy ? '查詢中…' : quick ? '下一步' : '確認綁定 / 開始註冊'}
           </button>
 
           {busy && <LoadingSpinner label="比對家長資料中…" />}
+
+          {counterRows && <CounterHelp rows={counterRows} hint={counterHint} />}
 
           {USE_MOCK && (
             <div className="pt-4 text-center text-xs leading-5 text-gray-400">
