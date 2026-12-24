@@ -38,6 +38,7 @@ const parentIds = [];
 let venueId;
 let coachA;
 let coachB;
+let zhukeCreated = false;
 const fixtureOrders = [];
 
 async function addCoach(name) {
@@ -207,6 +208,32 @@ console.log('yazheng_auto_transfer_db_test');
       assert.deepEqual(o.legacy_seqs, ['990201']);
     });
 
+    await check('竹科 10 碼券號：家長還沒註冊不轉；註冊後手機和學員姓名都對上才轉', async () => {
+      const [ok, wrongName] = ['9902000101', '9902000102'];
+      const phone = '0900123009';
+      zhukeCreated = (await pool.query(
+        `INSERT INTO venues (id, name, is_active) VALUES ('E', '新竹科學園區', TRUE) ON CONFLICT (id) DO NOTHING RETURNING id`)).rowCount > 0;
+      for (const [seq, name] of [[ok, '庚生'], [wrongName, '辛生']]) {
+        await pool.query(
+          `INSERT INTO yz_legacy_packages (seq, invoice, coach, student_names, member_code, course_name, course_type,
+             total_sessions, remaining_sessions, used_sessions, uses, purchase_date, snapshot_at)
+           VALUES ($1, NULL, $2, ARRAY[$3], 'S0000', '家教1VS1', 1, 10, 8, 2, $4::jsonb, '2026-08-21', $5)`,
+          [seq, COACH_A, name, JSON.stringify(usesFor(2)), SNAP]);
+        await pool.query(
+          `INSERT INTO yz_legacy_package_meta (seq, phone, venue_id, light, expired_sessions) VALUES ($1, $2, 'E', '綠', 0)`, [seq, phone]);
+      }
+      assert.deepEqual((await auto.runAutoTransfer({ venueId: 'E' })).rows, [], '家長還沒註冊：不轉');
+      await addParent(phone, true, ['庚生']);
+      const r = await auto.runAutoTransfer();
+      assert.deepEqual(r.transferred, [ok]);
+      assert.equal(rowOf(r, wrongName).code, 'STUDENT_NOT_FOUND', '姓名對不上：留給櫃台');
+      const o = (await pool.query(
+        `SELECT ae.venue_id, cp.total_sessions, cp.used_sessions FROM admin_enrollments ae
+           JOIN course_periods cp ON cp.admin_enrollment_id = ae.id WHERE ae.id = $1`, [`ABL${ok}`])).rows[0];
+      assert.deepEqual([o.venue_id, Number(o.total_sessions), Number(o.used_sessions)], ['E', 10, 2]);
+      assert.deepEqual((await auto.runAutoTransfer({ venueId: 'E' })).transferred, [], '隔天再跑不重複轉');
+    });
+
     await check('YZ_AUTO_TRANSFER=off 會關掉', async () => {
       assert.equal(auto.enabled({ YZ_AUTO_TRANSFER: 'off' }), false);
       assert.equal(auto.enabled({}), true);
@@ -229,6 +256,7 @@ console.log('yazheng_auto_transfer_db_test');
       await pool.query(`DELETE FROM parents WHERE id = $1`, [id]).catch(() => {});
     }
     await pool.query(`DELETE FROM coaches WHERE id::text = ANY($1)`, [coachIds]).catch(() => {});
+    if (zhukeCreated) await pool.query(`DELETE FROM venues WHERE id = 'E'`).catch(() => {});
     await pool.end();
   }
   if (failures) { console.error(`yazheng_auto_transfer_db_test: ${failures} 項失敗`); process.exit(1); }
