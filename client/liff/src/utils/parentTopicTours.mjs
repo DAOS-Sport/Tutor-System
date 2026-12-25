@@ -140,11 +140,12 @@ export const parentTopicPlans = {
   },
 };
 
-for (const plan of Object.values(parentTopicPlans)) {
+// 最後一步框住教學指南裡「正在看的這個主題」，不是清單的第一個。
+for (const [id, plan] of Object.entries(parentTopicPlans)) {
   plan.steps.push(step(
     '忘記了，隨時回來看',
-    '這裡可以選主題再看一次。按「完成」就結束。',
-    '[data-guide-entry]',
+    '想再看一次，點這一格的「開始引導」。按「完成」就結束。',
+    `[data-guide-entry="${id}"]`,
     { route: '/guide' },
   ));
 }
