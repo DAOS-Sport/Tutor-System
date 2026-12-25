@@ -35,7 +35,7 @@ export default function GuidePage() {
         </label>
         <p aria-live="polite" className="text-xs text-gray-500">顯示 {visible.length}／{lessons.length} 個主題</p>
         {visible.map(lesson => (
-          <Link key={lesson.id} data-guide-entry to={coach ? '/coach/guide' : '/guide'} state={{ topicTour: lesson.id }}
+          <Link key={lesson.id} data-guide-entry={lesson.id} to={coach ? '/coach/guide' : '/guide'} state={{ topicTour: lesson.id }}
             className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm font-bold text-brand-primary">
             <span>{lesson.title}</span><span className="shrink-0">開始引導 →</span>
           </Link>
