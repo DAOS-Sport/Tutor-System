@@ -52,7 +52,7 @@ export default function EnrollmentPage() {
   const [submitting, setSubmitting] = useState(false);
   // 報名握手：勾選同意使用期限及退費說明才放行（示範模式預設已勾，導覽不卡）。
   const [policyAgreed, setPolicyAgreed] = useState(!!guide);
-  const [couponInput, setCouponInput] = useState(guide ? 'DEMO' : initialCoupon);
+  const [couponInput, setCouponInput] = useState(guide ? 'ABC123' : initialCoupon);
   const [activeCoupon, setActiveCoupon] = useState(initialTrial ? '' : initialCoupon);
 
   // 推薦折扣（TRIAL50）已停用（2026-07 全站優惠清除）：不再自動套用 pendingCoupon，
@@ -140,7 +140,7 @@ export default function EnrollmentPage() {
   const allSelectedStudents = selectedSelfStudents
     .map((sid) => {
       const s = enrollmentStudents.find((x) => x.id === sid);
-      return s ? { ...s, _ownerName: guide ? 'DEMO 家長' : parent.name } : null;
+      return s ? { ...s, _ownerName: guide ? '示範家長' : parent.name } : null;
     })
     .filter(Boolean);
   // 防 stale ID：所有勾選 ID 都要解析得到，否則送出鈕不亮
@@ -320,7 +320,7 @@ export default function EnrollmentPage() {
         </div>
       )}
 
-      {!isTrial && <div className="mt-2 rounded-xl border border-gray-200 bg-white p-3">
+      {!isTrial && <div data-guide-coupon className="mt-2 rounded-xl border border-gray-200 bg-white p-3">
         <label className="mb-1 block text-xs font-medium text-gray-600">折價券代碼（選填）</label>
         <div className="flex gap-2">
           <input
@@ -352,7 +352,7 @@ export default function EnrollmentPage() {
         )}
       </div>}
 
-      <PolicyAgreement checked={policyAgreed} onChange={setPolicyAgreed} />
+      <div data-guide-policy><PolicyAgreement checked={policyAgreed} onChange={setPolicyAgreed} /></div>
 
       <button
         type="button"

@@ -9,8 +9,8 @@ export function useGuideDemo() {
 
 export const demoStudent = {
   id: 'DEMO-STUDENT-1',
-  name: 'DEMO 學員 1',
-  id_number: 'DEMO-不是真實身分證',
+  name: '示範學員 1',
+  id_number: '示範證號',
   birth_date: '2015-01-01',
   gender: '不清楚',
   blood_type: '不清楚',
@@ -23,20 +23,20 @@ export function demoStudents(count = 1) {
   return Array.from({ length: size }, (_, index) => ({
     ...demoStudent,
     id: `DEMO-STUDENT-${index + 1}`,
-    name: `DEMO 學員 ${index + 1}`,
+    name: `示範學員 ${index + 1}`,
   }));
 }
 
 export function demoCheckout(venue) {
   const demoPaymentVenue = {
     ...venue,
-    account_holder: 'DEMO 收款戶名',
-    bank_account_name: 'DEMO 收款戶名',
-    bank_institution_name: 'DEMO 銀行',
-    bank_name: 'DEMO 銀行',
-    bank_branch_name: 'DEMO 分行',
-    account_number: 'DEMO-不是真實帳號',
-    bank_account_number: 'DEMO-不是真實帳號',
+    account_holder: '示範收款戶名',
+    bank_account_name: '示範收款戶名',
+    bank_institution_name: '示範銀行',
+    bank_name: '示範銀行',
+    bank_branch_name: '示範分行',
+    account_number: '示範帳號，請勿匯款',
+    bank_account_number: '示範帳號，請勿匯款',
   };
   return {
     checkout_id: 'DEMO-CHECKOUT',
@@ -45,12 +45,12 @@ export function demoCheckout(venue) {
     payment_method: 'bank_transfer',
     has_payment_proof: false,
     venue: demoPaymentVenue,
-    bank_name: 'DEMO 銀行',
-    bank_code: 'DEMO',
-    bank_account: 'DEMO-不是真實帳號',
-    account_name: 'DEMO 收款戶名',
+    bank_name: '示範銀行',
+    bank_code: '',
+    bank_account: '示範帳號，請勿匯款',
+    account_name: '示範收款戶名',
     sub_orders: [],
-    parent_note: 'DEMO 教學資料，不會送出',
+    parent_note: '示範資料，不會送出',
     created_at: '2026-09-30T00:00:00+08:00',
   };
 }
@@ -59,15 +59,15 @@ export function demoGroup(guide, joining = false) {
   const ready = guide?.view === 'review';
   const self = {
     id: 'DEMO-MEMBER',
-    parent_name: 'DEMO 家長',
-    student_names: ['DEMO 學員 1'],
+    parent_name: '示範家長',
+    student_names: ['示範學員 1'],
     student_count: 1,
     is_self: true,
     is_leader: true,
     amount_due: 0,
     has_payment_proof: ready,
     has_payment_info: ready,
-    transfer_last_5: ready ? 'DEMO' : '',
+    transfer_last_5: ready ? '12345' : '',
     payment_confirmed: false,
   };
   return {
@@ -82,12 +82,12 @@ export function demoGroup(guide, joining = false) {
     total_students: ready ? 2 : 1,
     min_students: 2,
     max_students: 2,
-    note: 'DEMO 教學資料',
+    note: '示範資料',
     already_member: false,
     joinable: true,
     member_count: joining ? 0 : (ready ? 2 : 1),
     members: joining ? [] : ready
-      ? [self, { ...self, id: 'DEMO-OTHER', parent_name: 'DEMO 家長 2', is_self: false, is_leader: false }]
+      ? [self, { ...self, id: 'DEMO-OTHER', parent_name: '示範家長 2', is_self: false, is_leader: false }]
       : [self],
   };
 }
@@ -128,7 +128,7 @@ export function guideDemoContext(topicId, { venue, coach, price, courseType }) {
     order_kind: 'standard',
     course_period_id: 'DEMO-PERIOD',
     course_type: courseType,
-    course_type_name: `DEMO ${courseType === 1 ? '一對一' : `一對${courseType}`}課程`,
+    course_type_name: `示範${courseType === 1 ? '一對一' : `一對${courseType}`}課程`,
     coach,
     coach_name: coach.name,
     venue,
@@ -140,7 +140,7 @@ export function guideDemoContext(topicId, { venue, coach, price, courseType }) {
     total_sessions: sessionsPerPeriod,
     sessions_used: 0,
     sessions_left: sessionsPerPeriod,
-    student_names: ['DEMO 學員 1'],
+    student_names: ['示範學員 1'],
     checkin_mode: 'booking',
     start_date: '2026-09-01',
     end_date: '2026-12-31',
@@ -151,7 +151,7 @@ export function guideDemoContext(topicId, { venue, coach, price, courseType }) {
     order_kind: 'trial',
     lifecycle: 'completed',
     status: 'completed',
-    course_type_name: `DEMO ${courseType === 1 ? '一對一' : `一對${courseType}`}試上`,
+    course_type_name: `示範${courseType === 1 ? '一對一' : `一對${courseType}`}試上`,
     purchased_sessions: 1,
     used_sessions: 1,
     remaining_sessions: 0,

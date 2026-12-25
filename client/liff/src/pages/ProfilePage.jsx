@@ -107,14 +107,14 @@ function normalizeBloodType(v) {
 function guideProfile(guide) {
   return {
     id: 'DEMO-PARENT',
-    name: 'DEMO 家長',
-    phone: 'DEMO-不是真實手機',
+    name: '示範家長',
+    phone: '示範手機號碼',
     email: 'demo@example.invalid',
     primary_venue_id: guide?.venue?.id || 'DEMO-VENUE',
     gender: '不清楚',
-    home_phone: 'DEMO-不是真實電話',
-    line_id: 'DEMO-LINE',
-    home_address: 'DEMO 教學地址',
+    home_phone: '示範電話',
+    line_id: '示範 LINE ID',
+    home_address: '示範地址',
     students: [demoStudent],
     family: { family: null, can_invite: true, invites: [], incoming_requests: [], duplicates: [] },
   };
@@ -142,7 +142,7 @@ export default function ProfilePage() {
   // 頂端的「申請合併」提醒、新增學員被擋時會打開面板並帶資料打開表單。
   const [familyOpen, setFamilyOpen] = useState(() => !!guide && ['family', 'apply'].includes(guide.view));
   const [applyDraft, setApplyDraft] = useState(() => guide?.view === 'apply'
-    ? { student_name: 'DEMO 學員', parent_phone: 'DEMO-不是真實手機', relationship: 'other', note: 'DEMO 教學備註' }
+    ? { student_name: '示範學員', parent_phone: '示範手機號碼', relationship: 'other', note: '示範備註' }
     : null);
   // 新增學員時身分證已在別的帳號 → 不顯示紅字，改成說明＋「申請加入家庭」
   const [dupApply, setDupApply] = useState(null);
@@ -161,10 +161,10 @@ export default function ProfilePage() {
     setStudentOpen(guide.view === 'student');
     setFamilyOpen(['family', 'apply'].includes(guide.view));
     setApplyDraft(guide.view === 'apply'
-      ? { student_name: 'DEMO 學員', parent_phone: 'DEMO-不是真實手機', relationship: 'other', note: 'DEMO 教學備註' }
+      ? { student_name: '示範學員', parent_phone: '示範手機號碼', relationship: 'other', note: '示範備註' }
       : null);
     setVenues(guide.venue ? [guide.venue] : []);
-  }, [guide?.index]);
+  }, [guide?.index, guide?.view]);
 
   // 改值時即時清掉該欄的紅框
   function setParentField(key, value) {

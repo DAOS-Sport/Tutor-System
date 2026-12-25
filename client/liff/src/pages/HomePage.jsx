@@ -263,7 +263,7 @@ export default function HomePage() {
         {types !== null && !typesError && courseCards.length === 0 && (
           <p className="text-sm text-gray-500">{homeScoped ? '您的場館目前尚未開放報名' : '目前暫無開放報名的課程'}</p>
         )}
-        <div className="space-y-3">
+        <div data-guide-courses className="space-y-3">
           {courseCards.map((t) => (
             <CourseCard
               key={t.type}

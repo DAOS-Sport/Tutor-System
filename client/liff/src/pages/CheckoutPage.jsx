@@ -151,9 +151,9 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (!guide) return;
-    setTransferLast5('DEMO'); setParentNote('DEMO');
-    setCarrier(guide.view === 'carrier' ? 'DEMO' : '');
-    setTaxId(guide.view === 'tax_id' ? 'DEMO' : '');
+    setTransferLast5('12345'); setParentNote('示範備註');
+    setCarrier('');
+    setTaxId('');
   }, [guide?.index, checkout?.checkout_id]);
 
   useEffect(() => {
@@ -408,7 +408,7 @@ export default function CheckoutPage() {
           <div className="flex items-baseline justify-between gap-3 py-4">
             <span className="text-xs font-medium text-slate-500">應繳總金額</span>
             <span className="shrink-0 text-2xl font-black tracking-tight text-slate-900">
-              {guide ? 'DEMO 金額（非報價）' : formatTWD(checkout.total_amount)}
+              {guide ? '示範金額' : formatTWD(checkout.total_amount)}
             </span>
           </div>
           <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3 font-mono text-[10px] text-slate-400">
@@ -584,7 +584,7 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            <fieldset className="rounded-xl border border-slate-200 p-3">
+            <fieldset data-guide-invoice className="rounded-xl border border-slate-200 p-3">
               <legend className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 發票資訊 <span className="font-normal text-slate-400">(選填)</span>
               </legend>

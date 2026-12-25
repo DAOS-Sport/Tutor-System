@@ -31,7 +31,7 @@ export default function TopicFeatureTour({ onActiveChange }) {
   const [box, setBox] = useState(null);
   const [missing, setMissing] = useState(false);
   const [loadError, setLoadError] = useState('');
-  // 說明文字實際需要的高度（教練端用它決定框線收多高，讓文字放得下、不必捲動）。
+  // 說明文字實際需要的高度，用來決定框線收多高，讓文字放得下、不必捲動。
   const [panelNeed, setPanelNeed] = useState(320);
   const panel = useRef(null);
   const topicPlan = role === 'coach' ? coachTopicPlan : parentTopicPlan;
@@ -75,22 +75,22 @@ export default function TopicFeatureTour({ onActiveChange }) {
       const listedVenue = parentTourVenue(venues, homeVenueId);
       if (!listedVenue) {
         throw Error((venues || []).some((item) => item.id === homeVenueId)
-          ? '您的館別目前未開放購買，無法開始此引導'
-          : '新北高中目前未啟用或未開放購買，無法開始此引導');
+          ? '您的館別目前還沒開放報名，暫時不能看這個教學'
+          : '目前沒有可以示範的場館，暫時不能看這個教學');
       }
       let courseType = id === 'parent-group' ? 2 : 1;
       if (id === 'parent-trial') {
         const types = await courseTypesApi.listActive(listedVenue.id);
         const trialType = (types || []).find((item) => item.trial_enabled === true);
-        if (!trialType) throw Error('目前沒有啟用中的試上品項，無法開始此引導');
+        if (!trialType) throw Error('目前沒有開放試上課程，暫時不能看這個教學');
         courseType = Number(trialType.course_type);
       }
       const venue = await venuesApi.detail(listedVenue.id);
       const coaches = await coachesApi.list({ venueId: listedVenue.id });
       const coach = (coaches || []).find((item) => item.is_placeholder || item.name === '待分配');
-      if (!coach) throw Error(`${listedVenue.name}目前沒有待分配教練，無法開始此引導`);
+      if (!coach) throw Error(`${listedVenue.name}目前沒有可以示範的教練，暫時不能看這個教學`);
       const price = await coursesApi.basePrice(courseType, listedVenue.id);
-      if (!price || !Number.isFinite(Number(price.original_price))) throw Error(`目前無法取得${listedVenue.name}的課程定價，無法開始此引導`);
+      if (!price || !Number.isFinite(Number(price.original_price))) throw Error(`目前讀不到${listedVenue.name}的課程價格，請稍後再試`);
       const context = guideDemoContext(id, { venue, coach, price, courseType });
       if (cancelled) return;
       setTour({ id, key, index: 0, context });
@@ -179,18 +179,19 @@ export default function TopicFeatureTour({ onActiveChange }) {
     let lastTarget;
     let frame;
     let previousRect = '';
+    let located = false;
     const began = performance.now();
     const measure = () => {
       const target = findTarget(step);
-      setMissing(!target && performance.now() - began > 1500);
       if (target) {
         if (target !== lastTarget) { target.scrollIntoView({ block: role === 'coach' ? 'start' : 'center', behavior: 'instant' }); lastTarget = target; }
         const r = target.getBoundingClientRect();
         const x = Math.max(8, r.left), y = Math.max(8, r.top);
         const next = { x, y, width: Math.max(0, Math.min(r.right, innerWidth - 8) - x), height: Math.max(0, Math.min(r.bottom, innerHeight - 8) - y) };
         const serial = JSON.stringify(next);
-        if (serial !== previousRect) { setBox(next.width > 0 && next.height > 0 ? next : null); previousRect = serial; }
-      } else if (previousRect) { setBox(null); previousRect = ''; }
+        if (serial !== previousRect) { located = next.width > 0 && next.height > 0; setBox(located ? next : null); previousRect = serial; }
+      } else { located = false; if (previousRect) { setBox(null); previousRect = ''; } }
+      setMissing(!located && performance.now() - began > 1500);
       frame = requestAnimationFrame(measure);
     };
     frame = requestAnimationFrame(measure);
@@ -208,13 +209,12 @@ export default function TopicFeatureTour({ onActiveChange }) {
   const close = () => { setTour(null); navigate(homePath, { replace: true, state: null }); };
   const finish = () => { setTour(null); navigate(role === 'coach' ? homePath : guidePath, { replace: true, state: null }); };
   const width = Math.min(328, innerWidth - 40);
-  // 教練端版面與家長端相同（無底色、框線＋箭頭、文字在框外）。教練端反白的是整個區塊，常比螢幕還高，
-  // 目標上方放得下整段說明時，文字放在框的上方；否則把框線收短，留出剛好放得下說明文字的空間，文字放在框的下方。
-  const coachAbove = box && role === 'coach' && box.y - 20 >= panelNeed + 60;
-  const shown = box && role === 'coach' && !coachAbove
+  // 反白的區塊可能比螢幕還高：目標上方放得下整段說明時，文字放在框的上方；否則把框線收短，留出剛好放得下說明文字的空間，文字放在框的下方。
+  const above = box && box.y - 20 >= panelNeed + 60;
+  const shown = box && !above
     ? { ...box, height: Math.max(48, Math.min(box.height, innerHeight - box.y - panelNeed - 84)) } : box;
-  const below = shown && (role === 'coach' ? !coachAbove : shown.y < innerHeight * .42 && shown.y + shown.height < innerHeight - 300);
-  const top = shown ? (below ? shown.y + shown.height + 60 : Math.max(20, shown.y - (role === 'coach' ? panelNeed + 60 : 280))) : Math.max(20, innerHeight / 2 - 120);
+  const below = shown && !above;
+  const top = shown ? (below ? shown.y + shown.height + 60 : Math.max(20, shown.y - panelNeed - 60)) : Math.max(20, innerHeight / 2 - 120);
   const pointX = shown ? Math.min(innerWidth - 20, shown.x + shown.width / 2) : 0;
   const pointY = shown ? (below ? shown.y + shown.height + 5 : shown.y - 5) : 0;
   return createPortal(
@@ -241,10 +241,10 @@ export default function TopicFeatureTour({ onActiveChange }) {
         <div data-topic-tour-body className="contents">
           <h2 id="topic-tour-title" className="text-2xl font-bold leading-snug">{tourText(step.title, tour.context?.venue?.name)}</h2>
           <p className="mt-3 text-base leading-7">{tourText(step.text, tour.context?.venue?.name)}</p>
-          {missing && <p role="status" className="mt-2 text-sm">此帳號目前沒有顯示這個操作位置，或資料尚未載入。略過不代表已完成操作。</p>}
+          {missing && <p role="status" className="mt-2 text-sm">您的畫面上目前沒有這一格，可以直接按「下一步」繼續看。</p>}
         </div>
         <div data-topic-tour-actions className="mt-6 flex flex-wrap items-center gap-4">
-          <button type="button" disabled={!box} className="min-h-11 flex-1 rounded-full border-2 border-white px-6 py-2 font-bold disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+          <button type="button" disabled={!box && !missing} className="min-h-11 flex-1 rounded-full border-2 border-white px-6 py-2 font-bold disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
             onClick={() => tour.index === plan.steps.length - 1 ? finish() : setTour({ ...tour, index: tour.index + 1 })}>
             {tour.index === plan.steps.length - 1 ? (role === 'coach' ? '完成，返回首頁' : '完成') : '下一步'}
           </button>

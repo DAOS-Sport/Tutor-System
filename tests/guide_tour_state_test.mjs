@@ -20,10 +20,9 @@ assert.equal(await claimAutoTour('malformed', async () => ({ show: 'true' })), f
 for (const role of ['parent', 'coach']) {
   const steps = tourSteps(role);
   assert.equal(steps[0].route, role === 'coach' ? '/coach' : '/');
-  assert.equal(steps.at(-1).target, '[data-guide-entry]');
-  assert(steps.slice(0, -1).every(s => !s.route.includes('guide') && !s.section));
-  assert(steps.at(-1).text.includes('重看功能引導'));
+  assert(steps.every(s => !s.route.includes('guide')));
 }
-assert.equal(tourSteps('parent').length, 5);
-assert.equal(tourSteps('coach').length, 6);
-console.log('PASS: one in-flight claim, account isolation, fail-closed response, functional steps, guide last');
+const last = tourSteps('parent').at(-1);
+assert.equal(last.target, '[data-guide-entry]');
+assert.equal(last.topic, 'parent-enroll', '家長看完首頁引導，接著看怎麼報名和繳費');
+console.log('PASS: one in-flight claim, account isolation, fail-closed response, functional steps, parent continues to enrollment');

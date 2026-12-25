@@ -87,15 +87,18 @@ function GeneralGuideTour({ suspended }) {
   if (!active || !step) return null;
   function close(completed = false) {
     setTour(null);
+    if (completed && step.topic) { navigate('/guide', { replace: true, state: { topicTour: step.topic } }); return; }
     if (completed && role === 'coach') { navigate('/coach/guide', { replace: true, state: null }); return; }
     navigate(role === 'coach' ? '/coach' : '/', { replace: true, state: null });
   }
   const width = Math.min(328, innerWidth - 40);
   const left = (innerWidth - width) / 2;
-  const below = box && box.y < innerHeight * 0.42 && box.y + box.height < innerHeight - 245;
-  const top = box ? (below ? box.y + box.height + 62 : Math.max(30, box.y - 268)) : Math.max(30, innerHeight / 2 - 110);
+  // 上方放得下說明就放上方；放不下就放下方，並把框收短，讓說明不會蓋到框。
+  const below = box && box.y < 298;
+  const boxHeight = box ? (below ? Math.min(box.height, Math.max(48, innerHeight - box.y - 325)) : box.height) : 0;
+  const top = box ? (below ? box.y + boxHeight + 62 : Math.max(30, box.y - 268)) : Math.max(30, innerHeight / 2 - 110);
   const pointX = box ? Math.min(innerWidth - 20, box.x + box.width / 2) : 0;
-  const pointY = box ? (below ? box.y + box.height + 5 : box.y - 5) : 0;
+  const pointY = box ? (below ? box.y + boxHeight + 5 : box.y - 5) : 0;
   return createPortal(
     <div role="dialog" aria-modal="true" aria-labelledby="guide-tour-title" className="fixed inset-0 z-[100] text-white"
       style={{ background: 'rgba(0,0,0,.68)' }}
@@ -110,7 +113,7 @@ function GeneralGuideTour({ suspended }) {
       }}>
       {box && <>
         <div aria-hidden="true" className="pointer-events-none absolute rounded-xl border-2 border-white"
-          style={{ left: box.x - 3, top: box.y - 3, width: box.width + 6, height: Math.min(box.height + 6, 150) }} />
+          style={{ left: box.x - 3, top: box.y - 3, width: box.width + 6, height: boxHeight + 6 }} />
         <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" fill="none" stroke="white" strokeWidth="2.5">
           <path d={below ? `M ${pointX + 22} ${pointY + 46} Q ${pointX - 8} ${pointY + 32} ${pointX} ${pointY} m -8 11 8 -11 7 12` : `M ${pointX - 24} ${pointY - 42} Q ${pointX + 8} ${pointY - 28} ${pointX} ${pointY} m -7 -12 7 12 9 -10`} strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -122,7 +125,7 @@ function GeneralGuideTour({ suspended }) {
         <div className="mt-6 flex items-center gap-4">
           <button ref={nextRef} type="button" className="min-h-11 flex-1 rounded-full border-2 border-white px-6 py-2 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
             onClick={() => active.index === steps.length - 1 ? close(true) : setTour({ ...active, index: active.index + 1 })}>
-            {active.index === steps.length - 1 ? '完成' : '下一步'}
+            {active.index < steps.length - 1 ? '下一步' : step.topic ? '看報名和繳費' : '完成'}
           </button>
           <button type="button" className="min-h-11 rounded-full px-5 py-2 underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" onClick={() => close()}>跳過</button>
         </div>
