@@ -58,7 +58,7 @@ export default function GroupCreatePage() {
   const [createError, setCreateError] = useState('');
   // 報名握手：團主勾選同意使用期限及退費說明才放行（示範模式預設已勾）。
   const [policyAgreed, setPolicyAgreed] = useState(!!guide);
-  const [note, setNote] = useState(guide ? 'DEMO' : '');
+  const [note, setNote] = useState(guide ? '示範備註' : '');
   // U14：團購折價券。空白＝不輸入（後端仍會嘗試自動套用有勾選「可用於團購」的促銷）。
   const [couponCode, setCouponCode] = useState('');
   const [periodCount, setPeriodCount] = useState(Number.isSafeInteger(carriedPeriod) && carriedPeriod > 0 ? carriedPeriod : null);
@@ -229,7 +229,7 @@ export default function GroupCreatePage() {
         </div>
       </div>
 
-      <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3">
+      <div data-guide-group-coupon className="mt-3 rounded-xl border border-gray-200 bg-white p-3">
         <label className="mb-1 block text-xs font-medium text-gray-600">折價券代碼（選填）</label>
         <input
           type="text"

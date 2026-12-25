@@ -85,6 +85,8 @@ const UNIT = [
   'tests/legacy_student_code_test.js',
   'tests/liff_line_relogin_test.js',
   'tests/venue_scope_tour_venue_test.js',
+  'tests/guide_tour_targets_test.js',
+  'tests/guide_tour_state_test.mjs',
   'tests/admin_zone_switch_ui_test.js',
   // 報名單加項目（游泳／羽球）：匯出欄位與樞紐分欄的鎖定測試（沒有羽球時與加項目之前逐欄一致）。
   'tests/enrollment_sport_test.js',

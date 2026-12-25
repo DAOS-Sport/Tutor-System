@@ -96,10 +96,10 @@ export default function GroupStatusPage() {
 
   useEffect(() => {
     if (!guide) return;
-    setTransferLast5('DEMO');
-    setInvoiceType(['carrier', 'tax_id'].includes(guide.view) ? guide.view : 'none');
-    setCarrier(guide.view === 'carrier' ? 'DEMO' : '');
-    setTaxId(guide.view === 'tax_id' ? 'DEMO' : '');
+    setTransferLast5('12345');
+    setInvoiceType('none');
+    setCarrier('');
+    setTaxId('');
   }, [guide?.index, order?.id]);
 
   // 揪團中自動輪詢，讓團主在頁面上即時看到新加入的成員/學生（不必手動重整）
@@ -381,7 +381,7 @@ export default function GroupStatusPage() {
                     {m.discount_amount > 0 && (
                       <div className="text-[11px] text-gray-400 line-through">{money(m.original_amount)}</div>
                     )}
-                    <div className="text-xs font-bold text-gray-700">{guide ? 'DEMO 金額（非報價）' : money(m.amount_due)}</div>
+                    <div className="text-xs font-bold text-gray-700">{guide ? '示範金額' : money(m.amount_due)}</div>
                     {m.discount_amount > 0 && (
                       <div className="text-[11px] font-medium text-brand-green">已折 {money(m.discount_amount)}</div>
                     )}

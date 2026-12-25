@@ -181,7 +181,7 @@ export default function FamilySheet({ open, onClose, block, selfName, applyDraft
   const [unbinding, setUnbinding] = useState(null); // 要解綁的家人
   const [rejecting, setRejecting] = useState(null); // 要拒絕的申請
 
-  useEffect(() => { if (guide) { setRelationship('mother'); setNote('DEMO'); } }, [guide?.index]);
+  useEffect(() => { if (guide) { setRelationship('mother'); setNote('示範備註'); } }, [guide?.index]);
 
   if (!block) return null;
   const { family, join_request: request, rebind_required: rebindRequired } = block;

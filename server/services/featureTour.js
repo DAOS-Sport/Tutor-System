@@ -1,5 +1,5 @@
 // A new version replays once for everyone without resetting or deleting old records.
-const TOUR_VERSION = '2026-09-09-r2';
+const TOUR_VERSION = '2026-12-25-r1';
 const SCHEMA_SQL = `CREATE TABLE IF NOT EXISTS liff_feature_tour_runs (
   role TEXT NOT NULL CHECK (role IN ('parent', 'coach')),
   account_id UUID NOT NULL,

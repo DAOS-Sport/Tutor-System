@@ -28,8 +28,8 @@ const { pathToFileURL } = require('node:url');
   assert.equal(pick(null, null), null);
 
   const titles = (name) => parentTopicPlan('parent-enroll').steps.map((s) => tourText(s.title + s.text, name)).join('');
-  assert.ok(titles('虛構三館').includes('選擇虛構三館'));
+  assert.ok(titles('虛構三館').includes('點「虛構三館」'));
   assert.ok(!titles('虛構三館').includes('新北高中'), '步驟文字跟著示範場館');
-  assert.ok(titles(undefined).includes('選擇新北高中'), '沒有場館名稱時維持原文字');
+  assert.ok(titles(undefined).includes('點「新北高中」'), '沒有場館名稱時維持原文字');
   console.log('venue_scope_tour_venue_test: ok');
 })().catch((err) => { console.error(err); process.exitCode = 1; });
