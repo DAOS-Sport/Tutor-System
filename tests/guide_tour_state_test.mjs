@@ -22,6 +22,7 @@ for (const role of ['parent', 'coach']) {
   assert.equal(steps[0].route, role === 'coach' ? '/coach' : '/');
   assert(steps.every(s => !s.route.includes('guide')));
 }
+assert(tourSteps('coach').every(s => s.route.startsWith('/coach') && !s.topic), '教練引導只能留在教練端');
 const last = tourSteps('parent').at(-1);
 assert.equal(last.target, '[data-guide-entry]');
 assert.equal(last.topic, 'parent-enroll', '家長看完首頁引導，接著看怎麼報名和繳費');

@@ -25,6 +25,7 @@ export function tourSteps(role) {
     { route: '/', target: '[data-tour-checkin]', title: '上課當天，點這裡簽到', text: '簽到後，把畫面給櫃檯看。' },
     nav('/profile', '改資料、加家人點這裡', '可以改您和孩子的資料，也能邀請家人一起幫孩子簽到。'),
   ];
+  if (role === 'coach') return steps;
   // topic：最後一步的主要按鈕會接著播這個主題，讓家長在真的報名、繳費畫面上看一次。
   return [...steps, {
     route: '/', target: '[data-guide-entry]', topic: 'parent-enroll',
